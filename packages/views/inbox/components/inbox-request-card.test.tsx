@@ -149,6 +149,20 @@ describe("InboxRequestCards", () => {
     await waitFor(() => expect(api.answerIssueDecision).toHaveBeenCalledWith("issue-1", "dec-1", { option: 2 }));
   });
 
+  it("shows no options to another member mentioned in a decision's question", async () => {
+    api.listIssueDecisions.mockResolvedValueOnce([
+      {
+        id: "dec-1", issue_id: "issue-1", comment_id: "question-1", asker_type: "agent", asker_id: "agent-1",
+        recipient_id: "someone-else", question: "Send campaign 1 today?", options: ["Send today", "Wait"], pick: 1,
+        state: "open", answer_option: null, answer: null, created_at: "", closed_at: null,
+      },
+    ]);
+    renderCards([item({})]);
+    await waitFor(() => expect(api.listIssueDecisions).toHaveBeenCalled());
+    expect(screen.queryByRole("group", { name: "Options" })).toBeNull();
+    expect(screen.getByLabelText("Reply in the thread")).toBeInTheDocument();
+  });
+
   it("closes the request without an answer", async () => {
     renderCards([item({})]);
     fireEvent.click(screen.getByRole("button", { name: "Close without answer" }));

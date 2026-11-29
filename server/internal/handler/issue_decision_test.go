@@ -401,6 +401,17 @@ func TestAnswerByOptionWakesTheAskingAgent(t *testing.T) {
 	if queued(asker) != 1 || queued(other) != 0 {
 		t.Fatalf("queued after the answer: asker=%d bystander=%d, want 1 and 0", queued(asker), queued(other))
 	}
+
+	// The agent's later reply under the question ("thanks") reopens nothing.
+	r = newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{"content": "Thanks, holding.", "parent_id": d.CommentID})
+	r.Header.Set("X-Agent-ID", asker)
+	r.Header.Set("X-Task-ID", createHandlerTestTaskForAgent(t, asker))
+	testutil.Call(t, testHandler.CreateComment, withURLParam(r, "id", issueID)).Want(http.StatusCreated)
+	var row string
+	testPool.QueryRow(ctx, `SELECT request_state FROM inbox_item WHERE recipient_id = $1 AND details->>'comment_id' = $2`, testUserID, d.CommentID).Scan(&row)
+	if state, option := decisionState(t, d.ID); state != "answered" || option == nil || *option != 2 || row != "answered" {
+		t.Fatalf("after the agent's thanks: decision=%q option=%v request=%q, want answered (2) and answered", state, option, row)
+	}
 }
 
 // reply posts a comment on the fixture's issue as userID through CreateComment.
@@ -475,5 +486,35 @@ func TestAskIssueDecisionRefusesAGuest(t *testing.T) {
 	dbfx.Member(t, f.workspaceID, guest, "guest")
 	if resp, _ := f.ask(t, map[string]any{"question": "Can a guest answer?", "recipient_id": guest}); resp.Code != http.StatusBadRequest {
 		t.Fatalf("asking a guest: status %d, want 400", resp.Code)
+	}
+}
+
+// Resolving the thread declines a decision and closes its request together,
+// only when the recipient resolves it in person.
+func TestResolvingTheThreadDeclinesOnlyForTheRecipient(t *testing.T) {
+	f := newDecisionFixture(t)
+	resolve := func(userID, commentID string, headers ...string) {
+		t.Helper()
+		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/comments/"+commentID+"/resolve", nil),
+			append([]string{"X-User-ID", userID, "X-Workspace-ID", f.workspaceID}, headers...)...)
+		testutil.Call(t, testHandler.ResolveComment, withURLParam(req, "commentId", commentID)).Want(http.StatusOK)
+	}
+	unresolve := func(commentID string) {
+		dbfx.Exec(t, `UPDATE comment SET resolved_at = NULL, resolved_by_type = NULL, resolved_by_id = NULL WHERE id = $1`, commentID)
+	}
+	_, d := f.ask(t, map[string]any{"question": "Which one?", "options": []string{"A", "B"}})
+	rowID := f.mentionRow(t, d)
+
+	resolve(f.askerID, d.CommentID)
+	unresolve(d.CommentID)
+	resolve(testUserID, d.CommentID, "X-Actor-Source", "cloud_pat")
+	unresolve(d.CommentID)
+	if s, _ := decisionState(t, d.ID); s != "open" || requestState(t, rowID) != "open" {
+		t.Fatalf("after the asker's and a machine credential's resolve: decision=%q request=%q, want both open", s, requestState(t, rowID))
+	}
+
+	resolve(testUserID, d.CommentID)
+	if s, _ := decisionState(t, d.ID); s != "declined" || requestState(t, rowID) != "closed" {
+		t.Fatalf("after the recipient's resolve: decision=%q request=%q, want declined and closed", s, requestState(t, rowID))
 	}
 }

@@ -4395,6 +4395,15 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// KYRO-86: the recipient's own resolve declines their decisions in the
+	// thread, with their requests, in this transaction.
+	closedRequests, err := declineResolvedDecisions(r, qtx, updated, actorType, actorID)
+	if err != nil {
+		slog.Warn("decline resolved decisions failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(comment.ID))...)
+		writeError(w, http.StatusInternalServerError, "failed to resolve comment")
+		return
+	}
+
 	if err := tx.Commit(r.Context()); err != nil {
 		slog.Warn("resolve comment commit failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(comment.ID))...)
 		writeError(w, http.StatusInternalServerError, "failed to resolve comment")
@@ -4412,6 +4421,12 @@ func (h *Handler) ResolveComment(w http.ResponseWriter, r *http.Request) {
 		clearedResp := commentToResponse(c, clearedReactions[clearedID], clearedAtt[clearedID])
 		slog.Info("comment unresolved (replaced)", append(logger.RequestAttrs(r), "comment_id", clearedID)...)
 		h.publish(protocol.EventCommentUnresolved, workspaceID, actorType, actorID, map[string]any{"comment": clearedResp})
+	}
+	for _, row := range closedRequests {
+		h.publish(protocol.EventInboxRequestChanged, workspaceID, actorType, actorID, map[string]any{
+			"recipient_id": uuidToString(row.RecipientID),
+			"item_id":      uuidToString(row.ID),
+		})
 	}
 
 	grouped := h.groupReactions(r, []pgtype.UUID{updated.ID})

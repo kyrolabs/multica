@@ -48,7 +48,12 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 // close note. It writes the error response itself when it fails.
 func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, prev db.InboxItem) (db.InboxItem, bool) {
 	userID := requestUserID(r)
-	if _, ok := h.decisionOfRequest(r, h.Queries, prev); ok && isMachineCredentialActor(r) {
+	_, isDecision, err := decisionOfRequest(r.Context(), h.Queries, prev)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to close request")
+		return db.InboxItem{}, false
+	}
+	if isDecision && isMachineCredentialActor(r) {
 		writeError(w, http.StatusForbidden, "only the member asked can close this decision")
 		return db.InboxItem{}, false
 	}
@@ -59,6 +64,11 @@ func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, 
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	// The decision before its request: the lock order every path keeps.
+	if err := lockDecisionOfRequest(r.Context(), qtx, prev); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to close request")
+		return db.InboxItem{}, false
+	}
 
 	item, err := qtx.CloseInboxRequest(r.Context(), db.CloseInboxRequestParams{
 		ID: prev.ID, WorkspaceID: prev.WorkspaceID, RecipientID: parseUUID(userID),
@@ -142,7 +152,12 @@ func (h *Handler) inboxRequestForReply(w http.ResponseWriter, r *http.Request, i
 	}
 	// A structured decision is answered by its recipient in person, under its
 	// own question, so the answer and the decision commit together.
-	if d, ok := h.decisionOfRequest(r, h.Queries, item); ok {
+	d, isDecision, err := decisionOfRequest(r.Context(), h.Queries, item)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read the request")
+		return db.InboxItem{}, false
+	}
+	if isDecision {
 		if isMachineCredentialActor(r) {
 			writeError(w, http.StatusForbidden, "only the member asked can answer this decision")
 			return db.InboxItem{}, false

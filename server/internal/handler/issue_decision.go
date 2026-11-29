@@ -87,6 +87,11 @@ type commentWriteHookKey struct{}
 // requests answered here, for their events after commit.
 func afterCommentWrite(r *http.Request, q *db.Queries, c db.Comment, item *db.InboxItem, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
 	*settled = nil
+	if item != nil {
+		if err := lockDecisionOfRequest(r.Context(), q, *item); err != nil {
+			return err
+		}
+	}
 	if err := answerInboxRequestWith(r.Context(), q, item, content); err != nil {
 		return err
 	}
@@ -129,15 +134,75 @@ func answerDecisionForReply(r *http.Request, q *db.Queries, c db.Comment, conten
 	return err
 }
 
-// decisionOfRequest is the structured decision an inbox request's comment
-// asks, if any.
-func (h *Handler) decisionOfRequest(r *http.Request, q *db.Queries, item db.InboxItem) (db.IssueDecision, bool) {
-	c, ok := h.requestComment(r, q, item)
-	if !ok {
-		return db.IssueDecision{}, false
+// requestCommentID is the comment a mention request was raised in, read from
+// its details; false for any other request.
+func requestCommentID(item db.InboxItem) (pgtype.UUID, bool) {
+	var d struct {
+		CommentID string `json:"comment_id"`
 	}
-	d, err := q.GetIssueDecisionByComment(r.Context(), db.GetIssueDecisionByCommentParams{WorkspaceID: item.WorkspaceID, CommentID: c.ID})
-	return d, err == nil
+	var id pgtype.UUID
+	if item.Type != "mentioned" || json.Unmarshal(item.Details, &d) != nil || d.CommentID == "" || id.Scan(d.CommentID) != nil {
+		return pgtype.UUID{}, false
+	}
+	return id, true
+}
+
+// decisionOfRequest is the structured decision an inbox request stands for:
+// one its comment asks of that same recipient. found is false only when there
+// is none; a failed read is an error, so no guard is skipped on it.
+func decisionOfRequest(ctx context.Context, q *db.Queries, item db.InboxItem) (d db.IssueDecision, found bool, err error) {
+	commentID, ok := requestCommentID(item)
+	if !ok {
+		return db.IssueDecision{}, false, nil
+	}
+	d, err = q.GetIssueDecisionByComment(ctx, db.GetIssueDecisionByCommentParams{
+		WorkspaceID: item.WorkspaceID, CommentID: commentID, RecipientID: item.RecipientID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return db.IssueDecision{}, false, nil
+	}
+	return d, err == nil, err
+}
+
+// lockDecisionOfRequest locks the decision an inbox request stands for, if
+// any, before the request is written: every path takes a decision before its
+// request, so concurrent writers queue instead of deadlocking.
+func lockDecisionOfRequest(ctx context.Context, q *db.Queries, item db.InboxItem) error {
+	commentID, ok := requestCommentID(item)
+	if !ok {
+		return nil
+	}
+	_, err := q.LockIssueDecisionForComment(ctx, db.LockIssueDecisionForCommentParams{
+		WorkspaceID: item.WorkspaceID, CommentID: commentID, RecipientID: item.RecipientID,
+	})
+	return err
+}
+
+// declineResolvedDecisions runs in the transaction that resolves a thread:
+// when the recipient resolves it in person, their open decisions asked in it
+// are declined and their requests closed with them. An agent, or a machine
+// credential acting for the member, resolving the thread settles nothing.
+func declineResolvedDecisions(r *http.Request, q *db.Queries, c db.Comment, actorType, actorID string) ([]db.CloseInboxRequestsForCommentRow, error) {
+	if actorType != "member" || isMachineCredentialActor(r) {
+		return nil, nil
+	}
+	declined, err := q.DeclineIssueDecisionsInThreadForRecipient(r.Context(), db.DeclineIssueDecisionsInThreadForRecipientParams{
+		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: parseUUID(actorID), CommentID: c.ID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var closed []db.CloseInboxRequestsForCommentRow
+	for _, d := range declined {
+		rows, err := q.CloseInboxRequestsForComment(r.Context(), db.CloseInboxRequestsForCommentParams{
+			WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, CommentID: uuidToString(d.CommentID),
+		})
+		if err != nil {
+			return nil, err
+		}
+		closed = append(closed, rows...)
+	}
+	return closed, nil
 }
 
 // capturedResponse buffers what CreateComment writes, so a decision endpoint
@@ -374,7 +439,7 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 	if !decision.ID.Valid {
 		// An Idempotency-Key replay: the hook did not run this time.
 		decision, err = h.Queries.GetIssueDecisionByComment(r.Context(), db.GetIssueDecisionByCommentParams{
-			WorkspaceID: issue.WorkspaceID, CommentID: parseUUID(commentID),
+			WorkspaceID: issue.WorkspaceID, CommentID: parseUUID(commentID), RecipientID: recipientID,
 		})
 		if err != nil {
 			writeError(w, http.StatusConflict, "this Idempotency-Key was used for another comment")
@@ -498,11 +563,16 @@ func (h *Handler) AnswerIssueDecision(w http.ResponseWriter, r *http.Request) {
 
 	parentID := uuidToString(d.CommentID)
 	comment := CreateCommentRequest{Content: content, ParentID: &parentID}
-	if item, err := h.Queries.GetOpenInboxRequestForComment(r.Context(), db.GetOpenInboxRequestForCommentParams{
+	item, err := h.Queries.GetOpenInboxRequestForComment(r.Context(), db.GetOpenInboxRequestForCommentParams{
 		WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, CommentID: parentID,
-	}); err == nil {
+	})
+	switch {
+	case err == nil:
 		itemID := uuidToString(item.ID)
 		comment.InboxRequestID = &itemID
+	case !errors.Is(err, pgx.ErrNoRows):
+		writeError(w, http.StatusInternalServerError, "failed to answer decision")
+		return
 	}
 	hook := func(ctx context.Context, q *db.Queries, _ db.Comment) error {
 		_, err := q.AnswerIssueDecision(ctx, db.AnswerIssueDecisionParams{
@@ -530,6 +600,10 @@ func (h *Handler) DeclineIssueDecision(w http.ResponseWriter, r *http.Request) {
 	item, err := h.Queries.GetOpenInboxRequestForComment(r.Context(), db.GetOpenInboxRequestForCommentParams{
 		WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, CommentID: uuidToString(d.CommentID),
 	})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusInternalServerError, "failed to decline decision")
+		return
+	}
 	if err == nil {
 		if _, ok := h.closeInboxRequestItem(w, r, item); !ok {
 			return

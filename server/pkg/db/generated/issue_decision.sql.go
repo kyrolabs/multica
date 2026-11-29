@@ -259,6 +259,64 @@ func (q *Queries) DeclineIssueDecisionsForComment(ctx context.Context, arg Decli
 	return items, nil
 }
 
+const declineIssueDecisionsInThreadForRecipient = `-- name: DeclineIssueDecisionsInThreadForRecipient :many
+UPDATE issue_decision d SET state = 'declined', closed_at = now()
+WHERE d.workspace_id = $1 AND d.issue_id = $2
+  AND d.recipient_id = $3 AND d.state = 'open'
+  AND comment_thread_root_id(d.comment_id) = comment_thread_root_id($4::uuid)
+RETURNING id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at
+`
+
+type DeclineIssueDecisionsInThreadForRecipientParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+// The recipient resolved the thread: their open decisions asked in it are
+// declined, as KYRO-90 closes the mention requests of a resolved thread.
+func (q *Queries) DeclineIssueDecisionsInThreadForRecipient(ctx context.Context, arg DeclineIssueDecisionsInThreadForRecipientParams) ([]IssueDecision, error) {
+	rows, err := q.db.Query(ctx, declineIssueDecisionsInThreadForRecipient,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.RecipientID,
+		arg.CommentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueDecision{}
+	for rows.Next() {
+		var i IssueDecision
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.AskerType,
+			&i.AskerID,
+			&i.RecipientID,
+			&i.Question,
+			&i.Options,
+			&i.Pick,
+			&i.State,
+			&i.AnswerOption,
+			&i.Answer,
+			&i.CreatedAt,
+			&i.ClosedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getIssueDecision = `-- name: GetIssueDecision :one
 SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at FROM issue_decision
 WHERE id = $1 AND workspace_id = $2 AND issue_id = $3
@@ -296,17 +354,21 @@ func (q *Queries) GetIssueDecision(ctx context.Context, arg GetIssueDecisionPara
 const getIssueDecisionByComment = `-- name: GetIssueDecisionByComment :one
 SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at FROM issue_decision
 WHERE workspace_id = $1 AND comment_id = $2
+  AND recipient_id = $3
 `
 
 type GetIssueDecisionByCommentParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	CommentID   pgtype.UUID `json:"comment_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
 }
 
-// The decision a comment asks: an Idempotency-Key replay of an ask reads its
-// decision back from the comment it returns.
+// The decision a comment asks of recipient_id: what an inbox request of
+// theirs on that comment is, and what an Idempotency-Key replay of an ask
+// reads back. Another member mentioned in the same comment has a plain
+// mention, not this decision.
 func (q *Queries) GetIssueDecisionByComment(ctx context.Context, arg GetIssueDecisionByCommentParams) (IssueDecision, error) {
-	row := q.db.QueryRow(ctx, getIssueDecisionByComment, arg.WorkspaceID, arg.CommentID)
+	row := q.db.QueryRow(ctx, getIssueDecisionByComment, arg.WorkspaceID, arg.CommentID, arg.RecipientID)
 	var i IssueDecision
 	err := row.Scan(
 		&i.ID,
@@ -450,6 +512,42 @@ func (q *Queries) ListIssueDecisions(ctx context.Context, arg ListIssueDecisions
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockIssueDecisionForComment = `-- name: LockIssueDecisionForComment :many
+SELECT id FROM issue_decision
+WHERE workspace_id = $1 AND comment_id = $2
+  AND recipient_id = $3
+FOR UPDATE
+`
+
+type LockIssueDecisionForCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+}
+
+// Locks the decision a comment asks of recipient_id before its inbox request
+// is written. Every path takes the decision first, then the request, so a
+// concurrent answer and withdrawal queue instead of deadlocking.
+func (q *Queries) LockIssueDecisionForComment(ctx context.Context, arg LockIssueDecisionForCommentParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockIssueDecisionForComment, arg.WorkspaceID, arg.CommentID, arg.RecipientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

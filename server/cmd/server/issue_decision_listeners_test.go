@@ -133,3 +133,28 @@ func TestIssueDecision_CardReplyKeepsThePlainMentionThreadRule(t *testing.T) {
 		t.Fatalf("plain mentions after a reply in their thread: first=%q second=%q, want both answered", a, b)
 	}
 }
+
+// A second member mentioned in a decision's question has a plain mention: it
+// keeps KYRO-90's thread rule, while the member asked keeps the decision.
+func TestIssueDecision_AnotherMembersMentionKeepsTheThreadRule(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	asked, other := "decision-asked@multica.ai", "decision-other@multica.ai"
+	stephane := createNotificationMember(t, asked)
+	bob := createNotificationMember(t, other)
+	t.Cleanup(func() { cleanupTestUser(t, asked); cleanupTestUser(t, other) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	agentID := uuid.NewString()
+
+	question := insertRequestComment(t, bus, issueID, "agent", agentID, "",
+		mentionOf(stephane)+" Decision: Ship it? "+mentionOf(bob)+" please check the copy.")
+	decision := insertDecision(t, issueID, question, "agent", agentID, stephane)
+	insertRequestComment(t, bus, issueID, "member", bob, question, "Copy is fine.")
+	if got := requestStateFor(t, bob, question); got != "answered" {
+		t.Fatalf("the other member's mention = %q after their reply, want answered", got)
+	}
+	if got := decisionStateOf(t, decision); got != "open" {
+		t.Fatalf("the other member's reply moved the decision to %q", got)
+	}
+}

@@ -61,7 +61,11 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   const asker =
     item.actor_type && item.actor_type !== "system" && item.actor_id ? getActorName(item.actor_type, item.actor_id) : null;
   const { data: decisions } = useQuery({ ...issueDecisionsOptions(item.workspace_id, issueId), enabled: !!threadId });
-  const decision = threadId ? decisions?.find((d) => d.comment_id === threadId && d.state === "open") : undefined;
+  // Only the member asked gets the buttons; another member mentioned in the
+  // same comment has a plain mention.
+  const decision = threadId
+    ? decisions?.find((d) => d.comment_id === threadId && d.recipient_id === item.recipient_id && d.state === "open")
+    : undefined;
   const answerDecision = useAnswerIssueDecision();
   const requestQuestion = useRequestQuestion(item, issueId) || t(($) => $.request.assigned);
   const question = decision?.question ?? requestQuestion;

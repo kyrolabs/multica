@@ -17,10 +17,22 @@ SELECT * FROM issue_decision
 WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id') AND issue_id = sqlc.arg('issue_id');
 
 -- name: GetIssueDecisionByComment :one
--- The decision a comment asks: an Idempotency-Key replay of an ask reads its
--- decision back from the comment it returns.
+-- The decision a comment asks of recipient_id: what an inbox request of
+-- theirs on that comment is, and what an Idempotency-Key replay of an ask
+-- reads back. Another member mentioned in the same comment has a plain
+-- mention, not this decision.
 SELECT * FROM issue_decision
-WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment_id');
+WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment_id')
+  AND recipient_id = sqlc.arg('recipient_id');
+
+-- name: LockIssueDecisionForComment :many
+-- Locks the decision a comment asks of recipient_id before its inbox request
+-- is written. Every path takes the decision first, then the request, so a
+-- concurrent answer and withdrawal queue instead of deadlocking.
+SELECT id FROM issue_decision
+WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment_id')
+  AND recipient_id = sqlc.arg('recipient_id')
+FOR UPDATE;
 
 -- name: ListIssueDecisions :many
 -- An issue's decisions, oldest first; state '' lists every state.
@@ -65,6 +77,15 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND type = 'mentioned' AND request_state = 'open'
   AND details->>'comment_id' = ANY(sqlc.arg('comment_ids')::text[])
 RETURNING id, recipient_id;
+
+-- name: DeclineIssueDecisionsInThreadForRecipient :many
+-- The recipient resolved the thread: their open decisions asked in it are
+-- declined, as KYRO-90 closes the mention requests of a resolved thread.
+UPDATE issue_decision d SET state = 'declined', closed_at = now()
+WHERE d.workspace_id = sqlc.arg('workspace_id') AND d.issue_id = sqlc.arg('issue_id')
+  AND d.recipient_id = sqlc.arg('recipient_id') AND d.state = 'open'
+  AND comment_thread_root_id(d.comment_id) = comment_thread_root_id(sqlc.arg('comment_id')::uuid)
+RETURNING *;
 
 -- name: DeclineIssueDecisionsForComment :many
 -- "Close without answer" on the recipient's request for the decision's comment.
