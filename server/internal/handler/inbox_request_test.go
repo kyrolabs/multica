@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type requestFixture struct {
@@ -84,4 +85,107 @@ func TestCloseInboxRequestPostsNoteInThread(t *testing.T) {
 	}
 
 	f.closeRequest(t, id).Want(http.StatusConflict)
+}
+
+func archived(t *testing.T, id string) bool {
+	t.Helper()
+	var a bool
+	if err := testPool.QueryRow(context.Background(), `SELECT archived FROM inbox_item WHERE id = $1`, id).Scan(&a); err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// Every archive path leaves an open request in place and takes the rest.
+func TestArchiveLockKeepsOpenRequests(t *testing.T) {
+	mention := `{"mention_via":"member"}`
+	call := func(f requestFixture, h http.HandlerFunc, path string) *testutil.Response {
+		return testutil.Call(t, inboxWorkspaceHandler(h), inboxRequest(http.MethodPost, path, f.workspaceID))
+	}
+	for _, tc := range []struct {
+		name    string
+		prepare func(f requestFixture)
+		archive func(f requestFixture, openID, updateID string) *testutil.Response
+	}{
+		{name: "single archive of the issue's update", archive: func(f requestFixture, _, updateID string) *testutil.Response {
+			req := inboxRequest(http.MethodPost, "/api/inbox/"+updateID+"/archive", f.workspaceID)
+			return testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", updateID))
+		}},
+		{name: "single archive of the request itself", archive: func(f requestFixture, openID, _ string) *testutil.Response {
+			req := inboxRequest(http.MethodPost, "/api/inbox/"+openID+"/archive", f.workspaceID)
+			return testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", openID))
+		}},
+		{name: "archive all", archive: func(f requestFixture, _, _ string) *testutil.Response {
+			return call(f, testHandler.ArchiveAllInbox, "/api/inbox/archive-all")
+		}},
+		{name: "archive all read", archive: func(f requestFixture, _, _ string) *testutil.Response {
+			return call(f, testHandler.ArchiveAllReadInbox, "/api/inbox/archive-all-read")
+		}},
+		{name: "archive completed", prepare: func(f requestFixture) {
+			dbfx.Exec(t, `UPDATE issue SET status = 'done' WHERE id = $1`, f.issueID)
+		}, archive: func(f requestFixture, _, _ string) *testutil.Response {
+			return call(f, testHandler.ArchiveCompletedInbox, "/api/inbox/archive-completed")
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRequestFixture(t)
+			if tc.prepare != nil {
+				tc.prepare(f)
+			}
+			openID := f.row(t, "mentioned", "open", true, mention)
+			updateID := f.row(t, "new_comment", "", true, "")
+			tc.archive(f, openID, updateID).Want(http.StatusOK)
+			if archived(t, openID) {
+				t.Fatal("the open request was archived")
+			}
+			if !archived(t, updateID) {
+				t.Fatal("the update next to it was not archived")
+			}
+		})
+	}
+}
+
+func TestBulkArchiveReportsOpenRequestsKept(t *testing.T) {
+	f := newRequestFixture(t)
+	f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+	f.row(t, "issue_assigned", "open", false, "")
+	f.row(t, "mentioned", "answered", false, `{"mention_via":"member"}`)
+	var resp struct {
+		Count int64 `json:"count"`
+		Kept  int64 `json:"kept"`
+	}
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveAllInbox), inboxRequest(http.MethodPost, "/api/inbox/archive-all", f.workspaceID)).
+		Want(http.StatusOK).JSON(&resp)
+	if resp.Count != 1 || resp.Kept != 2 {
+		t.Fatalf("count=%d kept=%d, want 1 archived and 2 kept", resp.Count, resp.Kept)
+	}
+}
+
+// The automatic archive (issue-level) and the inbox limit's trim skip open requests.
+func TestAutomaticArchiveAndTrimKeepOpenRequests(t *testing.T) {
+	f := newRequestFixture(t)
+	ctx := context.Background()
+	openID := f.row(t, "mentioned", "open", true, `{"mention_via":"member"}`)
+	updateID := f.row(t, "new_comment", "", true, "")
+	if _, err := testHandler.Queries.ArchiveInboxByIssue(ctx, db.ArchiveInboxByIssueParams{
+		WorkspaceID: parseUUID(f.workspaceID), RecipientType: "member", RecipientID: parseUUID(testUserID), IssueID: parseUUID(f.issueID),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if archived(t, openID) || !archived(t, updateID) {
+		t.Fatalf("auto archive: open archived=%v, update archived=%v", archived(t, openID), archived(t, updateID))
+	}
+
+	f2 := newRequestFixture(t)
+	oldOpen := f2.row(t, "mentioned", "open", true, `{"mention_via":"member"}`)
+	dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - interval '1 day' WHERE id = $1`, oldOpen)
+	f2.row(t, "new_comment", "", true, "")
+	if _, err := testHandler.Queries.ArchiveInboxOverflow(ctx, db.ArchiveInboxOverflowParams{
+		WorkspaceID: parseUUID(f2.workspaceID), RecipientType: "member", RecipientID: parseUUID(testUserID), Keep: 1, BatchSize: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if archived(t, oldOpen) {
+		t.Fatal("the trim archived an open request")
+	}
 }

@@ -25,6 +25,11 @@ func requestState(p db.CreateInboxItemParams) pgtype.Text {
 	return pgtype.Text{String: RequestOpen, Valid: true}
 }
 
+// IsOpenRequest reports whether the row waits for its recipient's answer.
+func IsOpenRequest(item db.InboxItem) bool {
+	return item.RequestState.Valid && item.RequestState.String == RequestOpen
+}
+
 // Answer marks the author's open mention requests in commentID's thread as
 // answered by it. Later comments, an agent's thanks included, do not reopen
 // them: only a new request is open.

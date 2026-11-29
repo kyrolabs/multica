@@ -110,6 +110,16 @@ describe("useArchiveInboxBatchWithUndo", () => {
     expect(left()).toBeUndefined();
   });
 
+  it("does not take an open request, and says how many stay", async () => {
+    const withRequest = [...items, item("n-ask", { issue_id: "issue-c", request_state: "open" })];
+    const archiveBatch = setup(useArchiveInboxBatchWithUndo, withRequest);
+    await act(() => archiveBatch.current(async () => ({ count: 3, kept: 1 }), () => true, "Failed", null));
+    expect(toast.success).toHaveBeenCalledWith("3 notifications archived · 1 open request stays", expect.anything());
+
+    await act(async () => undoOf().onClick());
+    expect(api.unarchiveInbox.mock.calls.map(([id]) => id)).not.toContain("n-ask");
+  });
+
   it("stays quiet when there was nothing to archive", async () => {
     const archiveBatch = setup(useArchiveInboxBatchWithUndo, items);
     await act(() => archiveBatch.current(async () => ({ count: 0 }), isRead, "Failed", null));

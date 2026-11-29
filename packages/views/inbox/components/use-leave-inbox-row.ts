@@ -9,7 +9,8 @@ import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { inboxKeys } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxBulkArchiveResult, InboxItem } from "@multica/core/types";
+import { isOpenRequest } from "@multica/core/inbox/requests";
 import { useNavigation } from "../../navigation";
 import { useT } from "../../i18n";
 import { getInboxDisplayTitle, inboxRowHref } from "./inbox-display";
@@ -28,7 +29,9 @@ export function collectBatchArchiveIds(
 ): string[] {
   const taken = new Map<string, string>();
   for (const item of qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId)) ?? []) {
-    if (!item.archived && archives(item) && !taken.has(inboxRowKey(item))) taken.set(inboxRowKey(item), item.id);
+    if (!item.archived && !isOpenRequest(item) && archives(item) && !taken.has(inboxRowKey(item))) {
+      taken.set(inboxRowKey(item), item.id);
+    }
   }
   return [...taken.values()];
 }
@@ -120,7 +123,7 @@ export function useArchiveInboxBatchWithUndo() {
   const qc = useQueryClient();
   return useCallback(
     (
-      archive: () => Promise<{ count: number }>,
+      archive: () => Promise<InboxBulkArchiveResult>,
       archives: (item: InboxItem) => boolean,
       failed: string,
       openKey: string | null,
@@ -134,9 +137,15 @@ export function useArchiveInboxBatchWithUndo() {
         }
       };
       return archive().then(
-        ({ count }) => {
-          if (count === 0) return;
-          toastInboxUndo(t(($) => $.toasts.archived_many, { count }), {
+        ({ count, kept }) => {
+          // Open requests stay in the Inbox; the toast says how many.
+          const stay = kept ? t(($) => $.toasts.requests_stay, { count: kept }) : "";
+          if (count === 0) {
+            if (stay) toast(stay);
+            return;
+          }
+          const archived = t(($) => $.toasts.archived_many, { count });
+          toastInboxUndo(stay ? `${archived} · ${stay}` : archived, {
             label: t(($) => $.toasts.undo),
             undo: () => {
               returnRow();

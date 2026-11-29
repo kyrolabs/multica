@@ -70,7 +70,8 @@ import {
   ListChecks,
   AlarmClock,
 } from "@multica/ui/icons";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxBulkArchiveResult, InboxItem } from "@multica/core/types";
+import { isOpenRequest } from "@multica/core/inbox/requests";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -684,11 +685,13 @@ export function InboxPage() {
     setSelectedKey(nextKey);
   };
   // A batch archive that takes the open row moves on to the next one it leaves.
+  // No batch archive takes an open request: it stays until it is answered.
   const archiveBatch = (
-    archive: () => Promise<{ count: number }>,
-    archives: (item: InboxItem) => boolean,
+    archive: () => Promise<InboxBulkArchiveResult>,
+    archivesAny: (item: InboxItem) => boolean,
     failed: string,
   ) => {
+    const archives = (item: InboxItem) => !isOpenRequest(item) && archivesAny(item);
     const open = listedItems.find((i) => inboxRowKey(i) === selectedKey);
     const takesOpen = !!open && archives(open);
     const takenIds = takesOpen ? collectBatchArchiveIds(queryClient, wsId, archives) : [];

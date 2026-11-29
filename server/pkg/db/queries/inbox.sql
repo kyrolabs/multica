@@ -21,11 +21,12 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
--- Newest first by when the row arrived or came back (returned_at), the order
--- idx_inbox_active_shown keeps. The
+-- Open requests first, so the row limit never drops one (the trim leaves them
+-- in place), then newest first by when the row arrived or came back
+-- (returned_at). The
 -- inbox keeps only its newest rows (inbox.ActiveLimit); inbox.Trimmer archives
 -- the rest, and the limit bounds the response until it has.
-ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
+ORDER BY (i.request_state IS NOT DISTINCT FROM 'open') DESC, GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
 LIMIT sqlc.arg('row_limit');
 
 -- name: ListArchivedInboxItems :many
@@ -211,9 +212,10 @@ RETURNING *;
 
 -- name: ArchiveInboxItem :one
 -- Archiving ends a snooze (MUL-9333), on every archive path below: a row
--- restored later must not come back still hidden.
+-- restored later must not come back still hidden. No archive path touches an
+-- open request (inbox.IsRequest): it stays until it is answered or closed.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE id = $1
+WHERE id = $1 AND request_state IS DISTINCT FROM 'open'
 RETURNING *;
 
 -- name: DeleteInboxGroup :execrows
@@ -234,7 +236,8 @@ WHERE item.workspace_id = target.workspace_id
 
 -- name: ArchiveInboxByIssue :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false;
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND request_state IS DISTINCT FROM 'open';
 
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
@@ -258,6 +261,7 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_
 -- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
+  AND request_state IS DISTINCT FROM 'open'
 RETURNING recipient_type, recipient_id;
 
 -- name: CountUnreadInbox :one
@@ -351,7 +355,8 @@ WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2
 -- (UnarchiveInboxItem), so old return times never outrank the inbox again.
 UPDATE inbox_item SET archived = true, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false
-  AND (snoozed_until IS NULL OR snoozed_until <= now());
+  AND (snoozed_until IS NULL OR snoozed_until <= now())
+  AND request_state IS DISTINCT FROM 'open';
 
 -- name: ArchiveAllReadInbox :execrows
 -- "Read" is the state of the one issue row the inbox renders: the newest
@@ -381,12 +386,14 @@ WHERE i.workspace_id = $1
   AND i.recipient_type = 'member'
   AND i.recipient_id = $2
   AND i.archived = false
+  AND i.request_state IS DISTINCT FROM 'open'
   AND COALESCE(i.issue_id, i.id) = selected.group_id;
 
 -- name: ArchiveCompletedInbox :execrows
 -- Snoozed issues included: a done issue leaves the inbox either way.
 UPDATE inbox_item i SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE i.workspace_id = $1 AND i.recipient_type = 'member' AND i.recipient_id = $2 AND i.archived = false
+  AND i.request_state IS DISTINCT FROM 'open'
   AND i.issue_id IN (
     SELECT id FROM issue
     WHERE workspace_id = $1
@@ -499,13 +506,14 @@ ORDER BY g.snoozed_until ASC, g.issue_id;
 -- Whether the recipient's inbox shows more than `keep` rows, by the rules
 -- ListInboxItems shows them: active, not snoozed, outside the projects the
 -- recipient cannot see (hidden_project_ids), ranked by when they arrived or
--- came back.
+-- came back. Open requests do not count: the trim never archives them.
 SELECT count(*) > 0 FROM (
     SELECT 1 FROM inbox_item i
     LEFT JOIN issue iss ON iss.id = i.issue_id
     WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3
       AND i.archived = false
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+      AND i.request_state IS DISTINCT FROM 'open'
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
            OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
     ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
@@ -519,7 +527,7 @@ SELECT count(*) > 0 FROM (
 -- in the same statement, so every batch sees the inbox as it is now. Rows are
 -- archived one by one: unlike the issue-level archive actions, newer rows on
 -- the same issue stay. Snoozed rows, and rows in projects the recipient can
--- no longer see, neither count nor get archived: a snooze is never ended
+-- no longer see, neither count nor get archived, and so do open requests: a snooze is never ended
 -- behind the user's back, and hidden rows never push out visible ones. SKIP LOCKED keeps a trim from waiting on, or
 -- deadlocking with, the user's own inbox writes; InboxOverflows tells the
 -- caller whether skipped rows remain.
@@ -532,6 +540,7 @@ WITH boundary AS MATERIALIZED (
       AND b.recipient_id = sqlc.arg('recipient_id')
       AND b.archived = false
       AND (b.snoozed_until IS NULL OR b.snoozed_until <= now())
+      AND b.request_state IS DISTINCT FROM 'open'
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
            OR NOT (COALESCE(b_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
     ORDER BY GREATEST(b.created_at, b.returned_at) DESC, b.id DESC
@@ -545,6 +554,7 @@ WITH boundary AS MATERIALIZED (
       AND o.recipient_id = sqlc.arg('recipient_id')
       AND o.archived = false
       AND (o.snoozed_until IS NULL OR o.snoozed_until <= now())
+      AND o.request_state IS DISTINCT FROM 'open'
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL
            OR NOT (COALESCE(o_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
       AND (GREATEST(o.created_at, o.returned_at), o.id) < (boundary.shown_at, boundary.id)

@@ -49,6 +49,7 @@ export type WSEventType =
   | "inbox:deleted"
   | "inbox:batch-read"
   | "inbox:batch-archived"
+  | "inbox:request-changed"
   | "workspace:updated"
   | "workspace:deleted"
   | "member:added"
@@ -730,6 +731,8 @@ export interface WSEventPayloadMap {
   "inbox:deleted": { item_id: string; recipient_id: string; count: number };
   "inbox:batch-read": InboxBatchReadPayload;
   "inbox:batch-archived": InboxBatchArchivedPayload;
+  /** An open request was answered or closed; the inbox refetches. */
+  "inbox:request-changed": { item_id: string; recipient_id: string };
   "workspace:updated": WorkspaceUpdatedPayload;
   "workspace:deleted": WorkspaceDeletedPayload;
   "member:added": MemberAddedPayload;

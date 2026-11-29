@@ -143,6 +143,8 @@
     "archived": "Notification archivée",
     "archived_many_one": "{{count}} notification archivée",
     "archived_many_other": "{{count}} notifications archivées",
+    "requests_stay_one": "{{count}} demande ouverte reste",
+    "requests_stay_other": "{{count}} demandes ouvertes restent",
     "unarchived": "Notification restaurée",
     "deleted": "Notification supprimée",
     "unsubscribed_archived": "Désabonné et archivé",

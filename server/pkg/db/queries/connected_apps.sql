@@ -373,6 +373,7 @@ LIMIT 1;
 -- item stays where they acted on it.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND type = 'app_connect_requested' AND archived = false
+  AND request_state IS DISTINCT FROM 'open'
   AND details->>'request_id' = sqlc.arg('request_id')::text
   AND recipient_id IS DISTINCT FROM sqlc.narg('keep_recipient_id')::uuid
 RETURNING recipient_type, recipient_id;

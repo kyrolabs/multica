@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -90,6 +91,19 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 		"item_id":      uuidToString(item.ID),
 	})
 	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
+}
+
+// openRequestCount is how many open requests a bulk archive left in the
+// caller's inbox. A failed count reports none: the archive itself succeeded.
+func (h *Handler) openRequestCount(ctx context.Context, workspaceID pgtype.UUID, userID string) int64 {
+	n, err := h.Queries.CountOpenInboxRequests(ctx, db.CountOpenInboxRequestsParams{
+		WorkspaceID: workspaceID, RecipientID: parseUUID(userID),
+	})
+	if err != nil {
+		slog.Warn("inbox: count open requests failed", "error", err)
+		return 0
+	}
+	return n
 }
 
 // requestComment is the comment a mention request was raised in, when it

@@ -471,13 +471,16 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	item, err := h.Queries.ArchiveInboxItem(r.Context(), prev.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to archive")
-		return
+	// An open request is never archived; its issue's other rows still are.
+	item, count := prev, int64(0)
+	if !inbox.IsOpenRequest(prev) {
+		archived, err := h.Queries.ArchiveInboxItem(r.Context(), prev.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to archive")
+			return
+		}
+		item, count = archived, changedCount(!prev.Archived)
 	}
-
-	count := changedCount(!prev.Archived)
 	// Archive all sibling inbox items for the same issue (issue-level archive)
 	if item.IssueID.Valid {
 		siblings, _ := h.Queries.ArchiveInboxByIssue(r.Context(), db.ArchiveInboxByIssueParams{
@@ -771,7 +774,7 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 		"count":        count,
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{"count": count})
+	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r.Context(), wsUUID, userID)})
 }
 
 func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
@@ -804,7 +807,7 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 		"count":        count,
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{"count": count})
+	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r.Context(), wsUUID, userID)})
 }
 
 func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) {
@@ -843,5 +846,5 @@ func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) 
 		"count":        count,
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{"count": count})
+	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r.Context(), wsUUID, userID)})
 }

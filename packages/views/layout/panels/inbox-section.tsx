@@ -39,7 +39,8 @@ import { useSidebarTreeStore } from "@multica/core/issues/stores/sidebar-tree-st
 import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inbox/selection-store";
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
-import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
+import type { InboxBulkArchiveResult, InboxItem, SnoozedInboxIssue } from "@multica/core/types";
+import { isOpenRequest } from "@multica/core/inbox/requests";
 import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
@@ -764,11 +765,13 @@ function InboxSectionActions({
   const { categoryOf } = useIssueStatuses(wsId);
   // A batch archive is the user's own Inbox action: when it takes the open
   // notification, that one moves on to the next row the batch leaves.
+  // No batch archive takes an open request: it stays until it is answered.
   const archiveBatch = (
-    archive: () => Promise<{ count: number }>,
-    archives: (item: InboxItem) => boolean,
+    archive: () => Promise<InboxBulkArchiveResult>,
+    archivesAny: (item: InboxItem) => boolean,
     failed: string,
   ) => {
+    const archives = (item: InboxItem) => !isOpenRequest(item) && archivesAny(item);
     const open = openRowKey ? rows.find((item) => inboxRowKey(item) === openRowKey) : undefined;
     const takesOpen = !!open && archives(open);
     const takenIds = takesOpen ? collectBatchArchiveIds(qc, wsId, archives) : [];

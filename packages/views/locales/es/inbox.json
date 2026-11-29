@@ -143,6 +143,8 @@
     "archived": "Notificación archivada",
     "archived_many_one": "{{count}} notificación archivada",
     "archived_many_other": "{{count}} notificaciones archivadas",
+    "requests_stay_one": "{{count}} solicitud abierta se queda",
+    "requests_stay_other": "{{count}} solicitudes abiertas se quedan",
     "unarchived": "Notificación restaurada",
     "deleted": "Notificación eliminada",
     "unsubscribed_archived": "Baja y archivo hechos",

@@ -112,6 +112,24 @@ export interface InboxItem {
   snoozed_until?: string | null;
   /** When that snooze began. */
   snoozed_at?: string | null;
+  /**
+   * A request waits for the viewer (a direct mention, an app request, an
+   * issue assigned to them): "open" until it is "answered" or "closed".
+   * Null for a row that only reports activity, and absent on older servers.
+   */
+  request_state?: InboxRequestState | null;
+  /** The start of the reply that answered the request. */
+  request_answer?: string | null;
+  request_closed_at?: string | null;
+}
+
+export type InboxRequestState = "open" | "answered" | "closed";
+
+/** What a bulk archive did: rows archived, and open requests left in place. */
+export interface InboxBulkArchiveResult {
+  count: number;
+  /** Null from an older server, which does not report it. */
+  kept?: number | null;
 }
 
 /** One snoozed issue in the viewer's inbox (`GET /api/inbox/snoozed`). */

@@ -15,6 +15,7 @@ const archiveAllInbox = `-- name: ArchiveAllInbox :execrows
 UPDATE inbox_item SET archived = true, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = 'member' AND recipient_id = $2 AND archived = false
   AND (snoozed_until IS NULL OR snoozed_until <= now())
+  AND request_state IS DISTINCT FROM 'open'
 `
 
 type ArchiveAllInboxParams struct {
@@ -55,6 +56,7 @@ WHERE i.workspace_id = $1
   AND i.recipient_type = 'member'
   AND i.recipient_id = $2
   AND i.archived = false
+  AND i.request_state IS DISTINCT FROM 'open'
   AND COALESCE(i.issue_id, i.id) = selected.group_id
 `
 
@@ -79,6 +81,7 @@ func (q *Queries) ArchiveAllReadInbox(ctx context.Context, arg ArchiveAllReadInb
 const archiveCompletedInbox = `-- name: ArchiveCompletedInbox :execrows
 UPDATE inbox_item i SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE i.workspace_id = $1 AND i.recipient_type = 'member' AND i.recipient_id = $2 AND i.archived = false
+  AND i.request_state IS DISTINCT FROM 'open'
   AND i.issue_id IN (
     SELECT id FROM issue
     WHERE workspace_id = $1
@@ -104,6 +107,7 @@ func (q *Queries) ArchiveCompletedInbox(ctx context.Context, arg ArchiveComplete
 const archiveInboxByIssue = `-- name: ArchiveInboxByIssue :execrows
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
+  AND request_state IS DISTINCT FROM 'open'
 `
 
 type ArchiveInboxByIssueParams struct {
@@ -129,6 +133,7 @@ func (q *Queries) ArchiveInboxByIssue(ctx context.Context, arg ArchiveInboxByIss
 const archiveInboxByIssueAndType = `-- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND issue_id = $2 AND type = $3 AND archived = false
+  AND request_state IS DISTINCT FROM 'open'
 RETURNING recipient_type, recipient_id
 `
 
@@ -165,12 +170,13 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE id = $1
+WHERE id = $1 AND request_state IS DISTINCT FROM 'open'
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
 `
 
 // Archiving ends a snooze (MUL-9333), on every archive path below: a row
-// restored later must not come back still hidden.
+// restored later must not come back still hidden. No archive path touches an
+// open request (inbox.IsRequest): it stays until it is answered or closed.
 func (q *Queries) ArchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, archiveInboxItem, id)
 	var i InboxItem
@@ -210,6 +216,7 @@ WITH boundary AS MATERIALIZED (
       AND b.recipient_id = $3
       AND b.archived = false
       AND (b.snoozed_until IS NULL OR b.snoozed_until <= now())
+      AND b.request_state IS DISTINCT FROM 'open'
       AND ($4::uuid[] IS NULL
            OR NOT (COALESCE(b_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
     ORDER BY GREATEST(b.created_at, b.returned_at) DESC, b.id DESC
@@ -223,6 +230,7 @@ WITH boundary AS MATERIALIZED (
       AND o.recipient_id = $3
       AND o.archived = false
       AND (o.snoozed_until IS NULL OR o.snoozed_until <= now())
+      AND o.request_state IS DISTINCT FROM 'open'
       AND ($4::uuid[] IS NULL
            OR NOT (COALESCE(o_iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
       AND (GREATEST(o.created_at, o.returned_at), o.id) < (boundary.shown_at, boundary.id)
@@ -260,7 +268,7 @@ type ArchiveInboxOverflowParams struct {
 // in the same statement, so every batch sees the inbox as it is now. Rows are
 // archived one by one: unlike the issue-level archive actions, newer rows on
 // the same issue stay. Snoozed rows, and rows in projects the recipient can
-// no longer see, neither count nor get archived: a snooze is never ended
+// no longer see, neither count nor get archived, and so do open requests: a snooze is never ended
 // behind the user's back, and hidden rows never push out visible ones. SKIP LOCKED keeps a trim from waiting on, or
 // deadlocking with, the user's own inbox writes; InboxOverflows tells the
 // caller whether skipped rows remain.
@@ -649,6 +657,7 @@ SELECT count(*) > 0 FROM (
     WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3
       AND i.archived = false
       AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+      AND i.request_state IS DISTINCT FROM 'open'
       AND ($4::uuid[] IS NULL
            OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
     ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
@@ -668,7 +677,7 @@ type InboxOverflowsParams struct {
 // Whether the recipient's inbox shows more than `keep` rows, by the rules
 // ListInboxItems shows them: active, not snoozed, outside the projects the
 // recipient cannot see (hidden_project_ids), ranked by when they arrived or
-// came back.
+// came back. Open requests do not count: the trim never archives them.
 func (q *Queries) InboxOverflows(ctx context.Context, arg InboxOverflowsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, inboxOverflows,
 		arg.WorkspaceID,
@@ -930,7 +939,7 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   AND ($4::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
-ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
+ORDER BY (i.request_state IS NOT DISTINCT FROM 'open') DESC, GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
 LIMIT $5
 `
 
@@ -978,8 +987,9 @@ type ListInboxItemsRow struct {
 // The issue projections feed the inbox filters. Keep this column list
 // identical to ListArchivedInboxItems: the handler converts one row type into
 // the other.
-// Newest first by when the row arrived or came back (returned_at), the order
-// idx_inbox_active_shown keeps. The
+// Open requests first, so the row limit never drops one (the trim leaves them
+// in place), then newest first by when the row arrived or came back
+// (returned_at). The
 // inbox keeps only its newest rows (inbox.ActiveLimit); inbox.Trimmer archives
 // the rest, and the limit bounds the response until it has.
 func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) ([]ListInboxItemsRow, error) {

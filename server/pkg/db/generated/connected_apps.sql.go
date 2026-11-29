@@ -38,6 +38,7 @@ func (q *Queries) AppendQueuedTaskHandoffNote(ctx context.Context, arg AppendQue
 const archiveAppRequestInbox = `-- name: ArchiveAppRequestInbox :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND type = 'app_connect_requested' AND archived = false
+  AND request_state IS DISTINCT FROM 'open'
   AND details->>'request_id' = $2::text
   AND recipient_id IS DISTINCT FROM $3::uuid
 RETURNING recipient_type, recipient_id

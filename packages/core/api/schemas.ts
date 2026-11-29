@@ -3478,9 +3478,19 @@ export const InboxItemListSchema = z.array(
       created_at: z.string(),
       snoozed_until: z.string().nullish(),
       snoozed_at: z.string().nullish(),
+      // An unknown state reads as no request, so the row stays an update.
+      request_state: z.enum(["open", "answered", "closed"]).nullish().catch(null),
+      request_answer: z.string().nullish().catch(null),
+      request_closed_at: z.string().nullish().catch(null),
     })
     .loose(),
 );
+
+// Bulk archive responses. `kept` is how many open requests stayed; an older
+// server leaves it out.
+export const InboxBulkArchiveSchema = z
+  .object({ count: z.number().catch(0), kept: z.number().nullish().catch(null) })
+  .loose();
 
 // The viewer's snoozed issues (`/api/inbox/snoozed` GET). A malformed body
 // reads as nothing snoozed.

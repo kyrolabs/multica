@@ -34,7 +34,7 @@ import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
 import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
-import type { ArchivedInboxPage, ArchivedInboxFacets } from "../types/inbox";
+import type { ArchivedInboxPage, ArchivedInboxFacets, InboxBulkArchiveResult } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
 import type {
@@ -552,6 +552,7 @@ import {
   InboxDeleteSchema,
   InboxItemListSchema,
   SnoozedInboxListSchema,
+  InboxBulkArchiveSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -3707,16 +3708,29 @@ export class ApiClient {
     });
   }
 
-  async archiveAllInbox(): Promise<{ count: number }> {
-    return this.fetch("/api/inbox/archive-all", { method: "POST" });
+  private async bulkArchive(path: string): Promise<InboxBulkArchiveResult> {
+    const raw = await this.fetch<unknown>(path, { method: "POST" });
+    const parsed = parseWithFallback<{ count: number; kept?: number | null }>(raw, InboxBulkArchiveSchema, { count: 0 }, {
+      endpoint: `POST ${path}`,
+    });
+    return { count: parsed.count, kept: parsed.kept ?? null };
   }
 
-  async archiveAllReadInbox(): Promise<{ count: number }> {
-    return this.fetch("/api/inbox/archive-all-read", { method: "POST" });
+  /** "Close without answer" on one of the viewer's open requests. */
+  async closeInboxRequest(id: string): Promise<InboxItem> {
+    return this.fetch(`/api/inbox/${id}/close-request`, { method: "POST" });
   }
 
-  async archiveCompletedInbox(): Promise<{ count: number }> {
-    return this.fetch("/api/inbox/archive-completed", { method: "POST" });
+  async archiveAllInbox(): Promise<InboxBulkArchiveResult> {
+    return this.bulkArchive("/api/inbox/archive-all");
+  }
+
+  async archiveAllReadInbox(): Promise<InboxBulkArchiveResult> {
+    return this.bulkArchive("/api/inbox/archive-all-read");
+  }
+
+  async archiveCompletedInbox(): Promise<InboxBulkArchiveResult> {
+    return this.bulkArchive("/api/inbox/archive-completed");
   }
 
   // Notification preferences
