@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -314,5 +315,82 @@ func TestCloseInboxRequestMarksItsNote(t *testing.T) {
 	f.closeRequest(t, id).Want(http.StatusOK)
 	if len(marked) != 1 || !marked[0] {
 		t.Fatalf("close note events = %v, want one marked event", marked)
+	}
+}
+
+// The upgrade backfill opens the requests still waiting when it runs, and
+// leaves those already handled. It runs in a transaction that is rolled back,
+// since it reads every workspace's rows.
+func TestRequestBackfillAtUpgrade(t *testing.T) {
+	f := newRequestFixture(t)
+	ctx := context.Background()
+	sql, err := os.ReadFile("../../migrations/759_inbox_item_request_backfill.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, me := f.workspaceID, testUserID
+	appRequest := func(status string) string {
+		var id string
+		if err := testPool.QueryRow(ctx, `
+			INSERT INTO app_action_request (workspace_id, status, task_id, agent_id, approver_user_id, account_scope, toolkit_slug, expires_at)
+			VALUES ($1, $2, gen_random_uuid(), gen_random_uuid(), $3, 'personal', 'gmail', now() + interval '1 day') RETURNING id`,
+			ws, status, me).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM app_action_request WHERE id = $1`, id) })
+		return id
+	}
+	legacy := func(notifType, details string) string {
+		return dbfx.Insert(t, "inbox_item", testutil.Cols{
+			"workspace_id": ws, "recipient_type": "member", "recipient_id": me,
+			"type": notifType, "severity": "info", "issue_id": f.issueID, "title": notifType, "details": details,
+		})
+	}
+	comment := func(parent any, author string) string {
+		cols := testutil.Cols{"issue_id": f.issueID, "workspace_id": ws, "author_type": "member", "author_id": author, "content": "c", "type": "comment"}
+		if parent != nil {
+			cols["parent_id"] = parent
+		}
+		return dbfx.Insert(t, "comment", cols)
+	}
+
+	pendingApp := legacy("app_action_requested", `{"request_id":"`+appRequest("pending")+`"}`)
+	decidedApp := legacy("app_action_requested", `{"request_id":"`+appRequest("approved")+`"}`)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = $2, status = 'todo' WHERE id = $1`, f.issueID, me)
+	assigned := legacy("issue_assigned", `{}`)
+	askedID := comment(nil, uuid.NewString())
+	waiting := legacy("mentioned", `{"mention_via":"member","comment_id":"`+askedID+`"}`)
+	answeredID := comment(nil, uuid.NewString())
+	answered := legacy("mentioned", `{"mention_via":"member","comment_id":"`+answeredID+`"}`)
+	dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - interval '1 hour' WHERE id = $1`, answered)
+	comment(answeredID, me)
+	broadcast := legacy("mentioned", `{"mention_via":"all","comment_id":"`+askedID+`"}`)
+	update := legacy("new_comment", `{}`)
+
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, string(sql)); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	for id, want := range map[string]string{
+		pendingApp: "open", decidedApp: "", assigned: "open", waiting: "open",
+		answered: "", broadcast: "", update: "",
+	} {
+		var state *string
+		if err := tx.QueryRow(ctx, `SELECT request_state FROM inbox_item WHERE id = $1`, id).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if state != nil {
+			got = *state
+		}
+		if got != want {
+			var notifType string
+			tx.QueryRow(ctx, `SELECT type || ' ' || details::text FROM inbox_item WHERE id = $1`, id).Scan(&notifType)
+			t.Errorf("%s: request_state = %q, want %q", notifType, got, want)
+		}
 	}
 }
