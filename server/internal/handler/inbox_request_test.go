@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -351,9 +352,10 @@ func TestCloseInboxRequestMarksItsNote(t *testing.T) {
 	}
 }
 
-// The upgrade backfill opens the requests still waiting when it runs, and
-// leaves those already handled. It runs in a transaction that is rolled back,
-// since it reads every workspace's rows.
+// The upgrade backfill opens the requests still waiting when it runs, also
+// bringing back the ones the old server archived, and leaves those already
+// handled, and old mentions on done issues, as they were. It runs in a
+// transaction that is rolled back, since it reads every workspace's rows.
 func TestRequestBackfillAtUpgrade(t *testing.T) {
 	f := newRequestFixture(t)
 	ctx := context.Background()
@@ -362,6 +364,10 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws, me := f.workspaceID, testUserID
+	doneIssue := dbfx.Issue(t, "Done issue", testutil.Cols{"workspace_id": ws, "status": "done"})
+	otherIssue := dbfx.Issue(t, "Someone else's", testutil.Cols{"workspace_id": ws, "status": "todo"})
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = $2, status = 'todo' WHERE id = $1`, f.issueID, me)
+	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = gen_random_uuid() WHERE id = $1`, otherIssue)
 	appRequest := func(status string) string {
 		var id string
 		if err := testPool.QueryRow(ctx, `
@@ -373,32 +379,46 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 		t.Cleanup(func() { testPool.Exec(context.Background(), `DELETE FROM app_action_request WHERE id = $1`, id) })
 		return id
 	}
-	legacy := func(notifType, details string) string {
+	legacy := func(issueID, notifType, details string, archived bool) string {
 		return dbfx.Insert(t, "inbox_item", testutil.Cols{
-			"workspace_id": ws, "recipient_type": "member", "recipient_id": me,
-			"type": notifType, "severity": "info", "issue_id": f.issueID, "title": notifType, "details": details,
+			"workspace_id": ws, "recipient_type": "member", "recipient_id": me, "archived": archived,
+			"type": notifType, "severity": "info", "issue_id": issueID, "title": notifType, "details": details,
+			"created_at": time.Now().Add(-time.Hour),
 		})
 	}
-	comment := func(parent any, author string) string {
-		cols := testutil.Cols{"issue_id": f.issueID, "workspace_id": ws, "author_type": "member", "author_id": author, "content": "c", "type": "comment"}
+	comment := func(issueID string, parent any, author string) string {
+		cols := testutil.Cols{"issue_id": issueID, "workspace_id": ws, "author_type": "member", "author_id": author, "content": "c", "type": "comment"}
 		if parent != nil {
 			cols["parent_id"] = parent
 		}
 		return dbfx.Insert(t, "comment", cols)
 	}
+	mention := func(commentID string) string { return `{"mention_via":"member","comment_id":"` + commentID + `"}` }
+	asked := comment(f.issueID, nil, uuid.NewString())
+	answeredQ := comment(f.issueID, nil, uuid.NewString())
+	comment(f.issueID, answeredQ, me)
+	oldQ := comment(doneIssue, nil, uuid.NewString())
 
-	pendingApp := legacy("app_action_requested", `{"request_id":"`+appRequest("pending")+`"}`)
-	decidedApp := legacy("app_action_requested", `{"request_id":"`+appRequest("approved")+`"}`)
-	dbfx.Exec(t, `UPDATE issue SET assignee_type = 'member', assignee_id = $2, status = 'todo' WHERE id = $1`, f.issueID, me)
-	assigned := legacy("issue_assigned", `{}`)
-	askedID := comment(nil, uuid.NewString())
-	waiting := legacy("mentioned", `{"mention_via":"member","comment_id":"`+askedID+`"}`)
-	answeredID := comment(nil, uuid.NewString())
-	answered := legacy("mentioned", `{"mention_via":"member","comment_id":"`+answeredID+`"}`)
-	dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - interval '1 hour' WHERE id = $1`, answered)
-	comment(answeredID, me)
-	broadcast := legacy("mentioned", `{"mention_via":"all","comment_id":"`+askedID+`"}`)
-	update := legacy("new_comment", `{}`)
+	type want struct {
+		state    string
+		archived bool
+	}
+	cases := map[string]struct {
+		id   string
+		want want
+	}{
+		"active pending app":        {legacy(f.issueID, "app_action_requested", `{"request_id":"`+appRequest("pending")+`"}`, false), want{"open", false}},
+		"archived pending app":      {legacy(f.issueID, "app_action_requested", `{"request_id":"`+appRequest("pending")+`"}`, true), want{"open", false}},
+		"archived decided app":      {legacy(f.issueID, "app_action_requested", `{"request_id":"`+appRequest("approved")+`"}`, true), want{"", true}},
+		"archived held assignment":  {legacy(f.issueID, "issue_assigned", `{}`, true), want{"open", false}},
+		"archived lost assignment":  {legacy(otherIssue, "issue_assigned", `{}`, true), want{"", true}},
+		"archived waiting mention":  {legacy(f.issueID, "mentioned", mention(asked), true), want{"open", false}},
+		"archived answered mention": {legacy(f.issueID, "mentioned", mention(answeredQ), true), want{"", true}},
+		"archived mention, done":    {legacy(doneIssue, "mentioned", mention(oldQ), true), want{"", true}},
+		"active description":        {legacy(f.issueID, "mentioned", `{"mention_via":"member"}`, false), want{"open", false}},
+		"broadcast mention":         {legacy(f.issueID, "mentioned", `{"mention_via":"all","comment_id":"`+asked+`"}`, true), want{"", true}},
+		"update":                    {legacy(f.issueID, "new_comment", `{}`, true), want{"", true}},
+	}
 
 	tx, err := testPool.Begin(ctx)
 	if err != nil {
@@ -408,22 +428,17 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 	if _, err := tx.Exec(ctx, string(sql)); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
-	for id, want := range map[string]string{
-		pendingApp: "open", decidedApp: "", assigned: "open", waiting: "open",
-		answered: "", broadcast: "", update: "",
-	} {
+	for name, c := range cases {
 		var state *string
-		if err := tx.QueryRow(ctx, `SELECT request_state FROM inbox_item WHERE id = $1`, id).Scan(&state); err != nil {
+		var got want
+		if err := tx.QueryRow(ctx, `SELECT request_state, archived FROM inbox_item WHERE id = $1`, c.id).Scan(&state, &got.archived); err != nil {
 			t.Fatal(err)
 		}
-		got := ""
 		if state != nil {
-			got = *state
+			got.state = *state
 		}
-		if got != want {
-			var notifType string
-			tx.QueryRow(ctx, `SELECT type || ' ' || details::text FROM inbox_item WHERE id = $1`, id).Scan(&notifType)
-			t.Errorf("%s: request_state = %q, want %q", notifType, got, want)
+		if got != c.want {
+			t.Errorf("%s: got %+v, want %+v", name, got, c.want)
 		}
 	}
 }

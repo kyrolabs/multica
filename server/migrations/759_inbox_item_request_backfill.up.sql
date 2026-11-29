@@ -1,16 +1,26 @@
 -- Rows written before request_state existed get it from their source as it
--- stands now, so a request already waiting at upgrade is protected from the
--- archive like a new one. Only active rows of members; a row already set is
--- left alone, so running this again changes nothing.
+-- stands now, so a request already waiting at upgrade is protected like a new
+-- one. A waiting request the old server archived (archive did not spare it)
+-- comes back to the inbox. Only member rows not set yet are touched, so
+-- running this again changes nothing.
 --
--- An app request is open while it is pending; an assignment while the issue
--- is still the recipient's and not done or closed; a mention of the
--- recipient by name while they have not replied in its thread and the thread
--- is not resolved. A mention in the issue description has no thread, so it
--- is open until answered from its card.
-UPDATE inbox_item i SET request_state = 'open'
+-- Still waiting means: an app request that is pending; an assignment the
+-- recipient still holds on an issue that is not done or closed; a mention of
+-- the recipient by name, on an issue that is not done or closed, with no
+-- reply from them in its thread and no resolution. A mention in the issue
+-- description has no thread, so it waits until answered from its card. Old
+-- mentions on done or closed issues are left as they are.
+WITH open_issue AS (
+    SELECT iss.id, iss.assignee_type, iss.assignee_id
+    FROM issue iss
+    WHERE iss.status NOT IN ('done', 'cancelled')
+      AND NOT EXISTS (
+          SELECT 1 FROM issue_status s
+          WHERE s.workspace_id = iss.workspace_id AND s.key = iss.status
+            AND s.category IN ('done', 'closed'))
+)
+UPDATE inbox_item i SET request_state = 'open', archived = false
 WHERE i.request_state IS NULL
-  AND i.archived = false
   AND i.recipient_type = 'member'
   AND (
     (i.type IN ('app_action_requested', 'app_connect_requested') AND EXISTS (
@@ -18,16 +28,12 @@ WHERE i.request_state IS NULL
         WHERE r.id::text = i.details->>'request_id' AND r.status = 'pending'))
     OR
     (i.type = 'issue_assigned' AND EXISTS (
-        SELECT 1 FROM issue iss
-        WHERE iss.id = i.issue_id
-          AND iss.assignee_type = 'member' AND iss.assignee_id = i.recipient_id
-          AND iss.status NOT IN ('done', 'cancelled')
-          AND NOT EXISTS (
-              SELECT 1 FROM issue_status s
-              WHERE s.workspace_id = iss.workspace_id AND s.key = iss.status
-                AND s.category IN ('done', 'closed'))))
+        SELECT 1 FROM open_issue o
+        WHERE o.id = i.issue_id AND o.assignee_type = 'member' AND o.assignee_id = i.recipient_id))
     OR
-    (i.type = 'mentioned' AND i.details->>'mention_via' = 'member' AND i.issue_id IS NOT NULL AND (
+    (i.type = 'mentioned' AND i.details->>'mention_via' = 'member'
+     AND EXISTS (SELECT 1 FROM open_issue o WHERE o.id = i.issue_id)
+     AND (
         NULLIF(i.details->>'comment_id', '') IS NULL
         OR (EXISTS (SELECT 1 FROM comment q WHERE q.id::text = i.details->>'comment_id')
             AND NOT EXISTS (
