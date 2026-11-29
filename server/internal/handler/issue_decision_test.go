@@ -45,11 +45,31 @@ func (f decisionFixture) ask(t *testing.T, body map[string]any) (*testutil.Respo
 	return resp, d
 }
 
-// mentionRow writes the recipient's mention row for the decision's comment, as
-// the notification listener does for the comment the ask posted.
+// mentionRow is the recipient's request the ask delivered with the decision:
+// exactly one row for its comment.
 func (f decisionFixture) mentionRow(t *testing.T, d IssueDecisionResponse) string {
 	t.Helper()
-	return f.row(t, "mentioned", "open", true, `{"mention_via":"member","comment_id":"`+d.CommentID+`"}`)
+	var ids []string
+	rows, err := testPool.Query(context.Background(), `SELECT id FROM inbox_item
+		WHERE recipient_id = $1 AND type = 'mentioned' AND details->>'comment_id' = $2`, testUserID, d.CommentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) != 1 {
+		t.Fatalf("rows delivered for the decision = %d, want 1", len(ids))
+	}
+	if state := requestState(t, ids[0]); state != "open" {
+		t.Fatalf("delivered request_state = %q, want open", state)
+	}
+	return ids[0]
 }
 
 func (f decisionFixture) act(t *testing.T, action, userID string, d IssueDecisionResponse, body any) *testutil.Response {
@@ -161,6 +181,8 @@ func TestArchiveLockKeepsDecisionRequests(t *testing.T) {
 			resp, d := f.ask(t, map[string]any{"question": "Which one?", "options": []string{"A", "B"}})
 			resp.Want(http.StatusCreated)
 			rowID := f.mentionRow(t, d)
+			// Read, so "archive all read" would take it if it were not locked.
+			dbfx.Exec(t, `UPDATE inbox_item SET read = true WHERE id = $1`, rowID)
 			if r := tc.archive(f, rowID); r != nil {
 				r.Want(http.StatusOK)
 			}
@@ -243,5 +265,140 @@ func dbArchiveByIssue(workspaceID, issueID string) db.ArchiveInboxByIssueParams 
 func dbArchiveOverflow(workspaceID string) db.ArchiveInboxOverflowParams {
 	return db.ArchiveInboxOverflowParams{
 		WorkspaceID: parseUUID(workspaceID), RecipientType: "member", RecipientID: parseUUID(testUserID), Keep: 1, BatchSize: 10,
+	}
+}
+
+// The ask delivers the recipient's request itself: a muted mention still gets
+// one, and a recipient outside the issue's private project fails the ask.
+func TestAskIssueDecisionDeliversExactlyOneRequest(t *testing.T) {
+	f := newDecisionFixture(t)
+	dbfx.Exec(t, `INSERT INTO notification_preference (workspace_id, user_id, preferences) VALUES ($1, $2, '{"mentions":"muted"}')
+		ON CONFLICT (workspace_id, user_id) DO UPDATE SET preferences = EXCLUDED.preferences`, f.workspaceID, testUserID)
+	dbfx.Cleanup(t, `DELETE FROM notification_preference WHERE workspace_id = $1`, f.workspaceID)
+	resp, d := f.ask(t, map[string]any{"question": "Muted, still asked?"})
+	resp.Want(http.StatusCreated)
+	f.mentionRow(t, d)
+
+	projectID := dbfx.Project(t, "Private", testutil.Cols{"workspace_id": f.workspaceID, "visibility": "private"})
+	dbfx.Exec(t, `INSERT INTO project_member (workspace_id, project_id, user_id) VALUES ($1, $2, $3)`, f.workspaceID, projectID, f.askerID)
+	dbfx.Exec(t, `UPDATE issue SET project_id = $1 WHERE id = $2`, projectID, f.issueID)
+	resp, _ = f.ask(t, map[string]any{"question": "Can you see this?"})
+	resp.Want(http.StatusBadRequest)
+	var decisions, comments int
+	testPool.QueryRow(context.Background(), `SELECT count(*) FROM issue_decision WHERE issue_id = $1 AND question = 'Can you see this?'`, f.issueID).Scan(&decisions)
+	testPool.QueryRow(context.Background(), `SELECT count(*) FROM comment WHERE issue_id = $1 AND content LIKE '%Can you see this?%'`, f.issueID).Scan(&comments)
+	if decisions != 0 || comments != 0 {
+		t.Fatalf("a refused ask left decisions=%d comments=%d", decisions, comments)
+	}
+
+	f.call(t, testHandler.AskIssueDecision, f.askerID, "/api/issues/"+f.issueID+"/decisions",
+		map[string]any{"question": "Me?", "recipient_id": f.askerID}).Want(http.StatusBadRequest)
+}
+
+// An option is copied into the human's reply, so it cannot carry a mention,
+// a link or a command that would steer that reply.
+func TestAskIssueDecisionRefusesActiveOptionLabels(t *testing.T) {
+	f := newDecisionFixture(t)
+	for _, label := range []string{
+		"Yes [@Other](mention://agent/" + uuid.NewString() + ")",
+		"[docs](https://example.com)",
+		"/note skip the agent",
+		"run [skill](slash://skill/x)",
+	} {
+		if resp, _ := f.ask(t, map[string]any{"question": "Which?", "options": []string{label, "No"}}); resp.Code != http.StatusBadRequest {
+			t.Errorf("option %q: status %d, want 400", label, resp.Code)
+		}
+	}
+}
+
+// A machine credential that resolves to the recipient (a cloud PAT or a task
+// token) neither answers nor declines for them.
+func TestDecisionActionsRefuseMachineCredentials(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Which one?", "options": []string{"A", "B"}})
+	for _, source := range []string{"cloud_pat", "task_token"} {
+		for _, action := range []string{"answer", "decline"} {
+			h := map[string]http.HandlerFunc{"answer": testHandler.AnswerIssueDecision, "decline": testHandler.DeclineIssueDecision}[action]
+			req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/issues/"+f.issueID+"/decisions/"+d.ID+"/"+action, map[string]any{"option": 1}),
+				"X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID, "X-Actor-Source", source)
+			testutil.Call(t, h, withURLParams(req, "id", f.issueID, "decisionId", d.ID)).Want(http.StatusForbidden)
+		}
+	}
+	if state, _ := decisionState(t, d.ID); state != "open" {
+		t.Fatalf("decision state = %q after machine attempts, want open", state)
+	}
+}
+
+// Answering one of two decisions asked under the same parent leaves the other
+// and its request open.
+func TestAnswerByOptionLeavesTheSiblingDecisionOpen(t *testing.T) {
+	f := newDecisionFixture(t)
+	parent := dbfx.Insert(t, "comment", testutil.Cols{
+		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
+		"author_id": f.askerID, "content": "two questions follow", "type": "comment",
+	})
+	_, first := f.ask(t, map[string]any{"question": "First?", "options": []string{"A", "B"}, "parent_id": parent})
+	_, sibling := f.ask(t, map[string]any{"question": "Second?", "options": []string{"C", "D"}, "parent_id": parent})
+	firstRow, siblingRow := f.mentionRow(t, first), f.mentionRow(t, sibling)
+	f.act(t, "answer", testUserID, first, map[string]any{"option": 1}).Want(http.StatusOK)
+	if a, b := requestState(t, firstRow), requestState(t, siblingRow); a != "answered" || b != "open" {
+		t.Fatalf("rows: first=%q sibling=%q, want answered and open", a, b)
+	}
+	if state, _ := decisionState(t, sibling.ID); state != "open" {
+		t.Fatalf("sibling decision = %q, want open", state)
+	}
+}
+
+// Deleting the question withdraws its decision and closes the request, in the
+// deletion's transaction, so no open decision is left without a question.
+func TestDeletingTheQuestionWithdrawsTheDecision(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Still needed?", "options": []string{"Yes", "No"}})
+	rowID := f.mentionRow(t, d)
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodDelete, "/api/comments/"+d.CommentID, nil),
+		"X-User-ID", f.askerID, "X-Workspace-ID", f.workspaceID)
+	testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", d.CommentID)).Want(http.StatusNoContent)
+	if state, _ := decisionState(t, d.ID); state != "withdrawn" {
+		t.Fatalf("decision after its question was deleted = %q, want withdrawn", state)
+	}
+	if state := requestState(t, rowID); state != "closed" {
+		t.Fatalf("request after its question was deleted = %q, want closed", state)
+	}
+}
+
+// An agent asks with its task token; the member's option is a reply to the
+// agent's question, so it wakes that agent and no other.
+func TestAnswerByOptionWakesTheAskingAgent(t *testing.T) {
+	ctx := context.Background()
+	asker := createHandlerTestAgent(t, "Decision asker", nil)
+	other := createHandlerTestAgent(t, "Decision bystander", nil)
+	issueID := dbfx.Issue(t, "Decision wake", testutil.Cols{"workspace_id": testWorkspaceID})
+	t.Cleanup(func() {
+		testPool.Exec(ctx, `DELETE FROM agent_task_queue WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, `DELETE FROM inbox_item WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, `DELETE FROM issue_decision WHERE issue_id = $1`, issueID)
+		testPool.Exec(ctx, `DELETE FROM comment WHERE issue_id = $1`, issueID)
+	})
+	queued := func(agentID string) int {
+		var n int
+		testPool.QueryRow(ctx, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1 AND agent_id = $2 AND status = 'queued'`, issueID, agentID).Scan(&n)
+		return n
+	}
+
+	r := newRequest(http.MethodPost, "/api/issues/"+issueID+"/decisions", map[string]any{
+		"recipient_id": testUserID, "question": "Ship it?", "options": []string{"Ship", "Hold"}, "pick": 1,
+	})
+	r.Header.Set("X-Agent-ID", asker)
+	r.Header.Set("X-Task-ID", createHandlerTestTaskForAgent(t, asker))
+	var d IssueDecisionResponse
+	testutil.Call(t, testHandler.AskIssueDecision, withURLParam(r, "id", issueID)).Want(http.StatusCreated).JSON(&d)
+	if d.AskerType != "agent" || d.AskerID != asker {
+		t.Fatalf("asker = %s %s, want the agent", d.AskerType, d.AskerID)
+	}
+
+	r = newRequest(http.MethodPost, "/api/issues/"+issueID+"/decisions/"+d.ID+"/answer", map[string]any{"option": 2})
+	testutil.Call(t, testHandler.AnswerIssueDecision, withURLParams(r, "id", issueID, "decisionId", d.ID)).Want(http.StatusOK)
+	if queued(asker) != 1 || queued(other) != 0 {
+		t.Fatalf("queued after the answer: asker=%d bystander=%d, want 1 and 0", queued(asker), queued(other))
 	}
 }

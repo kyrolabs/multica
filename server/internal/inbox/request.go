@@ -56,11 +56,28 @@ func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID
 	for _, r := range rows {
 		publishRequestChanged(pub, workspaceID, r.RecipientID, r.ID)
 	}
-	// A decision asked in the thread is answered by the same reply, in free text.
-	_, err = queries.AnswerIssueDecisionsInThread(ctx, db.AnswerIssueDecisionsInThreadParams{
+	// A decision is answered, with its request, only by a reply under its own
+	// comment, so a sibling question in the same thread stays open.
+	answered, err := queries.AnswerIssueDecisionsForReply(ctx, db.AnswerIssueDecisionsForReplyParams{
 		WorkspaceID: workspaceID, IssueID: issueID, RecipientID: authorID, CommentID: commentID, Answer: answerText(content),
 	})
-	return err
+	if err != nil || len(answered) == 0 {
+		return err
+	}
+	commentIDs := make([]string, len(answered))
+	for i, id := range answered {
+		commentIDs[i] = util.UUIDToString(id)
+	}
+	decided, err := queries.AnswerInboxRequestsForComments(ctx, db.AnswerInboxRequestsForCommentsParams{
+		WorkspaceID: workspaceID, RecipientID: authorID, CommentIds: commentIDs, Answer: answerText(content),
+	})
+	if err != nil {
+		return err
+	}
+	for _, r := range decided {
+		publishRequestChanged(pub, workspaceID, r.RecipientID, r.ID)
+	}
+	return nil
 }
 
 // CloseThread closes the open mention requests raised in the thread of

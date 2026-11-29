@@ -56,7 +56,7 @@ func init() {
 
 	issueDecisionAskCmd.Flags().String("to", "", "Member to ask (name or ID)")
 	issueDecisionAskCmd.Flags().String("question", "", "The question, one line")
-	issueDecisionAskCmd.Flags().StringArray("option", nil, "An option (repeat for the second; at most 2)")
+	issueDecisionAskCmd.Flags().StringArray("option", nil, "An option, plain text with no links or mentions (repeat for the second; at most 2)")
 	issueDecisionAskCmd.Flags().Int("pick", 0, "Your pick: the number of an option (1 or 2)")
 	issueDecisionAskCmd.Flags().String("parent", "", "Post the question as a reply to this comment (required inside a comment-triggered run)")
 	issueDecisionListCmd.Flags().String("state", "open", "open, answered, declined, withdrawn, or all")

@@ -2004,6 +2004,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 		"issue_revision":      created.IssueRevision,
+		// The reply answered exactly its own request in its transaction.
+		InboxRequestAnswerPayloadKey: inboxRequest != nil,
 	})
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits
@@ -3925,6 +3927,12 @@ func (h *Handler) DeleteComment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.deleteS3Objects(r.Context(), deleted.AttachmentURLs)
+	for _, row := range deleted.ClosedRequests {
+		h.publish(protocol.EventInboxRequestChanged, uuidToString(comment.WorkspaceID), "system", "", map[string]any{
+			"recipient_id": uuidToString(row.RecipientID),
+			"item_id":      uuidToString(row.ID),
+		})
+	}
 	slog.Info("comment deleted", append(logger.RequestAttrs(r),
 		"comment_id", commentId,
 		"issue_id", uuidToString(comment.IssueID),
@@ -3970,6 +3978,9 @@ type commentDeletion struct {
 	// after commit.
 	AttachmentURLs []string
 	IssueRevision  int64
+	// ClosedRequests are the inbox requests of a structured decision the
+	// comment asked, closed with it (KYRO-86), for their events after commit.
+	ClosedRequests []db.CloseInboxRequestsForCommentRow
 }
 
 // lockCommentAttachments validates and pins the full requested set, including
@@ -4113,6 +4124,9 @@ func (h *Handler) deleteComment(ctx context.Context, commentID, workspaceID pgty
 		CommentID:   target.ID,
 		WorkspaceID: target.WorkspaceID,
 	}); err != nil {
+		return out, err
+	}
+	if out.ClosedRequests, err = withdrawDeletedDecisions(ctx, qtx, target.ID, target.WorkspaceID); err != nil {
 		return out, err
 	}
 

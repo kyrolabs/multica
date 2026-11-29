@@ -8,6 +8,8 @@
 -- A comment by the recipient answers their open mention requests on the issue
 -- that sit in the same thread. A mention in the issue description has no
 -- thread: only AnswerInboxRequest, the reply from its card, answers it.
+-- The request of a structured decision is answered only by a reply to that
+-- decision's comment (AnswerInboxRequestsForComments), not by the thread.
 UPDATE inbox_item i SET request_state = 'answered',
        request_answer = sqlc.arg('answer')::text,
        request_closed_at = now()
@@ -19,6 +21,9 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
   AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
       = comment_thread_root_id(sqlc.arg('comment_id')::uuid)
+  AND NOT EXISTS (SELECT 1 FROM issue_decision d
+                  WHERE d.workspace_id = i.workspace_id
+                    AND d.comment_id = NULLIF(i.details->>'comment_id', '')::uuid)
 RETURNING i.id, i.recipient_id;
 
 -- name: AnswerInboxRequest :one

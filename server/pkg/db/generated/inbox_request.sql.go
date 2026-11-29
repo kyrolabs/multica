@@ -77,6 +77,9 @@ WHERE i.workspace_id = $2
   AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
   AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
       = comment_thread_root_id($5::uuid)
+  AND NOT EXISTS (SELECT 1 FROM issue_decision d
+                  WHERE d.workspace_id = i.workspace_id
+                    AND d.comment_id = NULLIF(i.details->>'comment_id', '')::uuid)
 RETURNING i.id, i.recipient_id
 `
 
@@ -101,6 +104,8 @@ type AnswerInboxRequestsRow struct {
 // A comment by the recipient answers their open mention requests on the issue
 // that sit in the same thread. A mention in the issue description has no
 // thread: only AnswerInboxRequest, the reply from its card, answers it.
+// The request of a structured decision is answered only by a reply to that
+// decision's comment (AnswerInboxRequestsForComments), not by the thread.
 func (q *Queries) AnswerInboxRequests(ctx context.Context, arg AnswerInboxRequestsParams) ([]AnswerInboxRequestsRow, error) {
 	rows, err := q.db.Query(ctx, answerInboxRequests,
 		arg.Answer,

@@ -11,6 +11,55 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const answerInboxRequestsForComments = `-- name: AnswerInboxRequestsForComments :many
+UPDATE inbox_item SET request_state = 'answered',
+       request_answer = $1::text,
+       request_closed_at = now()
+WHERE workspace_id = $2
+  AND recipient_type = 'member' AND recipient_id = $3
+  AND type = 'mentioned' AND request_state = 'open'
+  AND details->>'comment_id' = ANY($4::text[])
+RETURNING id, recipient_id
+`
+
+type AnswerInboxRequestsForCommentsParams struct {
+	Answer      string      `json:"answer"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	CommentIds  []string    `json:"comment_ids"`
+}
+
+type AnswerInboxRequestsForCommentsRow struct {
+	ID          pgtype.UUID `json:"id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+}
+
+// The recipient's open requests for the decisions a reply just answered.
+func (q *Queries) AnswerInboxRequestsForComments(ctx context.Context, arg AnswerInboxRequestsForCommentsParams) ([]AnswerInboxRequestsForCommentsRow, error) {
+	rows, err := q.db.Query(ctx, answerInboxRequestsForComments,
+		arg.Answer,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.CommentIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnswerInboxRequestsForCommentsRow{}
+	for rows.Next() {
+		var i AnswerInboxRequestsForCommentsRow
+		if err := rows.Scan(&i.ID, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const answerIssueDecision = `-- name: AnswerIssueDecision :one
 UPDATE issue_decision SET state = 'answered', answer_option = $1,
        answer = $2::text, closed_at = now()
@@ -57,15 +106,22 @@ func (q *Queries) AnswerIssueDecision(ctx context.Context, arg AnswerIssueDecisi
 	return i, err
 }
 
-const answerIssueDecisionsInThread = `-- name: AnswerIssueDecisionsInThread :many
+const answerIssueDecisionsForReply = `-- name: AnswerIssueDecisionsForReply :many
+WITH RECURSIVE ancestors AS (
+    SELECT c.parent_id AS id, 1 AS depth FROM comment c
+    WHERE c.id = $5::uuid AND c.workspace_id = $2
+    UNION ALL
+    SELECT c.parent_id, a.depth + 1 FROM comment c JOIN ancestors a ON c.id = a.id
+    WHERE c.parent_id IS NOT NULL AND a.depth < 256
+)
 UPDATE issue_decision d SET state = 'answered', answer = $1::text, closed_at = now()
 WHERE d.workspace_id = $2 AND d.issue_id = $3
   AND d.recipient_id = $4 AND d.state = 'open'
-  AND comment_thread_root_id(d.comment_id) = comment_thread_root_id($5::uuid)
-RETURNING d.id
+  AND d.comment_id IN (SELECT a.id FROM ancestors a WHERE a.id IS NOT NULL)
+RETURNING d.comment_id
 `
 
-type AnswerIssueDecisionsInThreadParams struct {
+type AnswerIssueDecisionsForReplyParams struct {
 	Answer      string      `json:"answer"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
@@ -73,10 +129,11 @@ type AnswerIssueDecisionsInThreadParams struct {
 	CommentID   pgtype.UUID `json:"comment_id"`
 }
 
-// A comment by the recipient in the thread of a decision's comment answers it
-// in free text, as it answers the decision's mention request.
-func (q *Queries) AnswerIssueDecisionsInThread(ctx context.Context, arg AnswerIssueDecisionsInThreadParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, answerIssueDecisionsInThread,
+// A comment by the recipient that replies to a decision's comment, directly or
+// under a reply to it, answers that decision in free text. A sibling decision
+// in the same thread is not an ancestor of the reply, so it stays open.
+func (q *Queries) AnswerIssueDecisionsForReply(ctx context.Context, arg AnswerIssueDecisionsForReplyParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, answerIssueDecisionsForReply,
 		arg.Answer,
 		arg.WorkspaceID,
 		arg.IssueID,
@@ -89,11 +146,11 @@ func (q *Queries) AnswerIssueDecisionsInThread(ctx context.Context, arg AnswerIs
 	defer rows.Close()
 	items := []pgtype.UUID{}
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var comment_id pgtype.UUID
+		if err := rows.Scan(&comment_id); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, comment_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -406,6 +463,38 @@ func (q *Queries) GetOpenInboxRequestForComment(ctx context.Context, arg GetOpen
 	return i, err
 }
 
+const listDecisionRecipientsForComment = `-- name: ListDecisionRecipientsForComment :many
+SELECT recipient_id FROM issue_decision
+WHERE workspace_id = $1 AND comment_id = $2
+`
+
+type ListDecisionRecipientsForCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+// Who a comment asks a decision of: the ask wrote their inbox row in the
+// comment's transaction, so the mention fanout skips them.
+func (q *Queries) ListDecisionRecipientsForComment(ctx context.Context, arg ListDecisionRecipientsForCommentParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listDecisionRecipientsForComment, arg.WorkspaceID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var recipient_id pgtype.UUID
+		if err := rows.Scan(&recipient_id); err != nil {
+			return nil, err
+		}
+		items = append(items, recipient_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listIssueDecisions = `-- name: ListIssueDecisions :many
 SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at FROM issue_decision
 WHERE workspace_id = $1 AND issue_id = $2
@@ -497,4 +586,52 @@ func (q *Queries) WithdrawIssueDecision(ctx context.Context, arg WithdrawIssueDe
 		&i.ClosedAt,
 	)
 	return i, err
+}
+
+const withdrawIssueDecisionsForComment = `-- name: WithdrawIssueDecisionsForComment :many
+UPDATE issue_decision SET state = 'withdrawn', closed_at = now()
+WHERE workspace_id = $1 AND comment_id = $2 AND state = 'open'
+RETURNING id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at
+`
+
+type WithdrawIssueDecisionsForCommentParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+// The decision's comment was deleted: the question is gone, so it is withdrawn.
+func (q *Queries) WithdrawIssueDecisionsForComment(ctx context.Context, arg WithdrawIssueDecisionsForCommentParams) ([]IssueDecision, error) {
+	rows, err := q.db.Query(ctx, withdrawIssueDecisionsForComment, arg.WorkspaceID, arg.CommentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueDecision{}
+	for rows.Next() {
+		var i IssueDecision
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.AskerType,
+			&i.AskerID,
+			&i.RecipientID,
+			&i.Question,
+			&i.Options,
+			&i.Pick,
+			&i.State,
+			&i.AnswerOption,
+			&i.Answer,
+			&i.CreatedAt,
+			&i.ClosedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

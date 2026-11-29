@@ -127,13 +127,24 @@ func (h *Handler) postDecisionComment(w http.ResponseWriter, r *http.Request, re
 		writeError(w, http.StatusInternalServerError, "failed to encode comment")
 		return "", false
 	}
-	inner := r.Clone(context.WithValue(r.Context(), commentWriteHookKey{}, hook))
+	var hookErr error
+	recorded := commentWriteHook(func(ctx context.Context, q *db.Queries, c db.Comment) error {
+		hookErr = hook(ctx, q, c)
+		return hookErr
+	})
+	inner := r.Clone(context.WithValue(r.Context(), commentWriteHookKey{}, recorded))
 	inner.Body = io.NopCloser(bytes.NewReader(body))
 	inner.ContentLength = int64(len(body))
 	rec := &capturedResponse{header: http.Header{}, status: http.StatusOK}
 	h.CreateComment(rec, inner)
 	if !rec.ok() {
-		rec.passThrough(w)
+		// The hook refused the write, so the comment rolled back with it.
+		var refusal *decisionRefusal
+		if errors.As(hookErr, &refusal) {
+			writeError(w, refusal.status, refusal.msg)
+		} else {
+			rec.passThrough(w)
+		}
 		return "", false
 	}
 	var c struct {
@@ -145,6 +156,15 @@ func (h *Handler) postDecisionComment(w http.ResponseWriter, r *http.Request, re
 	}
 	return c.ID, true
 }
+
+// decisionRefusal is a hook error that rolls the comment back and answers the
+// caller with status and msg instead of CreateComment's 500.
+type decisionRefusal struct {
+	status int
+	msg    string
+}
+
+func (e *decisionRefusal) Error() string { return e.msg }
 
 type AskIssueDecisionRequest struct {
 	RecipientID string   `json:"recipient_id"`
@@ -159,12 +179,21 @@ type AskIssueDecisionRequest struct {
 
 func singleLine(s string) bool { return !strings.ContainsAny(s, "\r\n") }
 
+// inertLabel reports whether an option can be copied as is into the
+// recipient's reply without steering it: no Markdown link or mention, which
+// comment routing would act on before the reply goes to the asker, and no
+// leading "/", which reads as a command such as /note.
+func inertLabel(s string) bool {
+	return !strings.ContainsAny(s, "[]") && !strings.Contains(s, "://") && !strings.HasPrefix(s, "/")
+}
+
 // decisionComment is the comment that asks the decision: it mentions the
 // recipient, so their inbox gets the request, and lists the options. Plain
 // text, so the inbox row's one-line preview reads as written.
 func decisionComment(recipientID, recipientName, question string, options []string, pick *int) string {
 	var b strings.Builder
-	b.WriteString("[@" + recipientName + "](mention://member/" + recipientID + ") Decision: " + question)
+	name := strings.NewReplacer("[", "", "]", "").Replace(recipientName)
+	b.WriteString("[@" + name + "](mention://member/" + recipientID + ") Decision: " + question)
 	if len(options) > 0 {
 		b.WriteString("\n")
 		for i, o := range options {
@@ -209,6 +238,10 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "each option must be one line of 1 to 200 characters")
 			return
 		}
+		if !inertLabel(o) {
+			writeError(w, http.StatusBadRequest, "options are plain text: no links, mentions, brackets or leading /")
+			return
+		}
 		options[i] = o
 	}
 	var pick pgtype.Int2
@@ -235,8 +268,14 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	askerType, askerID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
+	if askerType == "member" && askerID == uuidToString(recipientID) {
+		writeError(w, http.StatusBadRequest, "you cannot ask yourself a decision")
+		return
+	}
 
+	content := decisionComment(uuidToString(recipientID), recipient.Name, req.Question, options, req.Pick)
 	var decision db.IssueDecision
+	var announce inbox.Deferred
 	hook := func(ctx context.Context, q *db.Queries, c db.Comment) error {
 		var err error
 		decision, err = q.CreateIssueDecision(ctx, db.CreateIssueDecisionParams{
@@ -244,15 +283,38 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 			AskerType: askerType, AskerID: parseUUID(askerID), RecipientID: recipientID,
 			Question: req.Question, Options: options, Pick: pick,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		// The recipient's request is written here, with the decision, so an ask
+		// that succeeds always leaves one open row: a muted mention does not
+		// drop it, and a recipient who cannot see the issue fails the ask. The
+		// mention fanout skips them (ListDecisionRecipientsForComment).
+		details, _ := json.Marshal(map[string]string{"comment_id": uuidToString(c.ID), "mention_via": inbox.MentionViaMember})
+		_, inserted, err := inbox.Deliver(ctx, q, &announce, inbox.Notification{
+			Params: db.CreateInboxItemParams{
+				ID: dbid.NewV7(), WorkspaceID: issue.WorkspaceID, RecipientType: "member", RecipientID: recipientID,
+				Type: "mentioned", Severity: "info", IssueID: issue.ID, Title: issue.Title,
+				Body:      pgtype.Text{String: content, Valid: true},
+				ActorType: pgtype.Text{String: askerType, Valid: true}, ActorID: parseUUID(askerID),
+				Details: details,
+			},
+			IssueStatus:       &issue.Status,
+			IgnorePreferences: true,
+		})
+		if err != nil {
+			return err
+		}
+		if !inserted {
+			return &decisionRefusal{status: http.StatusBadRequest, msg: "recipient_id cannot see this issue"}
+		}
+		return nil
 	}
-	commentID, ok := h.postDecisionComment(w, r, CreateCommentRequest{
-		Content:  decisionComment(uuidToString(recipientID), recipient.Name, req.Question, options, req.Pick),
-		ParentID: req.ParentID,
-	}, hook)
+	commentID, ok := h.postDecisionComment(w, r, CreateCommentRequest{Content: content, ParentID: req.ParentID}, hook)
 	if !ok {
 		return
 	}
+	announce.Flush(h.Bus)
 	if !decision.ID.Valid {
 		// An Idempotency-Key replay: the hook did not run this time.
 		decision, err = h.Queries.GetIssueDecisionByComment(r.Context(), db.GetIssueDecisionByCommentParams{
@@ -317,6 +379,12 @@ func (h *Handler) loadDecision(w http.ResponseWriter, r *http.Request) (db.Issue
 func (h *Handler) recipientOf(w http.ResponseWriter, r *http.Request, issue db.Issue, d db.IssueDecision) bool {
 	userID, ok := requireUserID(w, r)
 	if !ok {
+		return false
+	}
+	// A machine credential (a task token, or a cloud PAT that resolves to its
+	// owner as a member) never answers for a human.
+	if isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, "only the member asked can answer this decision")
 		return false
 	}
 	actorType, actorID := h.resolveActor(r, userID, uuidToString(issue.WorkspaceID))
@@ -488,4 +556,28 @@ func (h *Handler) writeDecision(w http.ResponseWriter, r *http.Request, d db.Iss
 		return
 	}
 	writeJSON(w, status, decisionToResponse(fresh))
+}
+
+// withdrawDeletedDecisions runs in the transaction that deletes commentID: an
+// open decision it asked loses its question, so it is withdrawn and its
+// recipient's request closed, rather than left open with no comment to reply
+// under.
+func withdrawDeletedDecisions(ctx context.Context, q *db.Queries, commentID, workspaceID pgtype.UUID) ([]db.CloseInboxRequestsForCommentRow, error) {
+	withdrawn, err := q.WithdrawIssueDecisionsForComment(ctx, db.WithdrawIssueDecisionsForCommentParams{
+		WorkspaceID: workspaceID, CommentID: commentID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var closed []db.CloseInboxRequestsForCommentRow
+	for _, d := range withdrawn {
+		rows, err := q.CloseInboxRequestsForComment(ctx, db.CloseInboxRequestsForCommentParams{
+			WorkspaceID: workspaceID, RecipientID: d.RecipientID, CommentID: uuidToString(commentID),
+		})
+		if err != nil {
+			return nil, err
+		}
+		closed = append(closed, rows...)
+	}
+	return closed, nil
 }
