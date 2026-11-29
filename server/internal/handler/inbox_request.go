@@ -36,11 +36,22 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	item, ok := h.closeInboxRequestItem(w, r, prev)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
+}
+
+// closeInboxRequestItem closes one of the caller's open requests without an
+// answer, declines the decision its comment asks, if any, and leaves the
+// close note. It writes the error response itself when it fails.
+func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, prev db.InboxItem) (db.InboxItem, bool) {
 	userID := requestUserID(r)
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to close request")
-		return
+		return db.InboxItem{}, false
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
@@ -50,15 +61,21 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, http.StatusConflict, "not an open request")
-		return
+		return db.InboxItem{}, false
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to close request")
-		return
+		return db.InboxItem{}, false
 	}
 
 	var note *db.Comment
 	if parent, ok := h.requestComment(r, qtx, item); ok {
+		if _, err := qtx.DeclineIssueDecisionsForComment(r.Context(), db.DeclineIssueDecisionsForCommentParams{
+			WorkspaceID: item.WorkspaceID, CommentID: parent.ID, RecipientID: item.RecipientID,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to close request")
+			return db.InboxItem{}, false
+		}
 		created, err := qtx.CreateComment(r.Context(), db.CreateCommentParams{
 			ID:          dbid.NewV7(),
 			IssueID:     parent.IssueID,
@@ -72,14 +89,14 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Warn("close request: note failed", append(logger.RequestAttrs(r), "error", err, "item_id", uuidToString(item.ID))...)
 			writeError(w, http.StatusInternalServerError, "failed to close request")
-			return
+			return db.InboxItem{}, false
 		}
 		c := created.Comment()
 		note = &c
 	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to close request")
-		return
+		return db.InboxItem{}, false
 	}
 
 	workspaceID := uuidToString(item.WorkspaceID)
@@ -97,7 +114,7 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 		"recipient_id": userID,
 		"item_id":      uuidToString(item.ID),
 	})
-	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
+	return item, true
 }
 
 // inboxRequestForReply checks that a comment about to be posted may answer the

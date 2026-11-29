@@ -1202,6 +1202,24 @@ type IssueChildEvent struct {
 	ProcessedAt  pgtype.Timestamptz `json:"processed_at"`
 }
 
+type IssueDecision struct {
+	ID           pgtype.UUID        `json:"id"`
+	WorkspaceID  pgtype.UUID        `json:"workspace_id"`
+	IssueID      pgtype.UUID        `json:"issue_id"`
+	CommentID    pgtype.UUID        `json:"comment_id"`
+	AskerType    string             `json:"asker_type"`
+	AskerID      pgtype.UUID        `json:"asker_id"`
+	RecipientID  pgtype.UUID        `json:"recipient_id"`
+	Question     string             `json:"question"`
+	Options      []string           `json:"options"`
+	Pick         pgtype.Int2        `json:"pick"`
+	State        string             `json:"state"`
+	AnswerOption pgtype.Int2        `json:"answer_option"`
+	Answer       pgtype.Text        `json:"answer"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	ClosedAt     pgtype.Timestamptz `json:"closed_at"`
+}
+
 type IssueDependency struct {
 	ID               pgtype.UUID `json:"id"`
 	IssueID          pgtype.UUID `json:"issue_id"`

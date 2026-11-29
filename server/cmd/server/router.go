@@ -2305,6 +2305,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Post("/comments", h.CreateComment)
 					r.Get("/comments/idempotent", h.LookupIdempotentComment)
 					r.Get("/comments", h.ListComments)
+					// Structured decisions (fork-only, KYRO-86).
+					r.Get("/decisions", h.ListIssueDecisions)
+					r.Post("/decisions", h.AskIssueDecision)
+					r.Post("/decisions/{decisionId}/answer", h.AnswerIssueDecision)
+					r.Post("/decisions/{decisionId}/decline", h.DeclineIssueDecision)
+					r.Post("/decisions/{decisionId}/withdraw", h.WithdrawIssueDecision)
 					r.Get("/timeline", h.ListTimeline)
 					r.Get("/workflow-handoff", h.PreviewWorkflowHandoff)
 					r.Get("/subscribers", h.ListIssueSubscribers)

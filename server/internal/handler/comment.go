@@ -1927,7 +1927,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			created, err = qtx.CreateComment(r.Context(), createParams)
 		}
 		if err == nil {
-			err = answerInboxRequestWith(r.Context(), qtx, inboxRequest, req.Content)
+			err = afterCommentWrite(r, qtx, created.Comment(), inboxRequest, req.Content)
 		}
 		if err == nil {
 			var missing pgtype.UUID
@@ -1957,7 +1957,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			created, err := q.CreateComment(r.Context(), createParams)
 			if err == nil {
-				err = answerInboxRequestWith(r.Context(), q, inboxRequest, req.Content)
+				err = afterCommentWrite(r, q, created.Comment(), inboxRequest, req.Content)
 			}
 			return created, err
 		})
