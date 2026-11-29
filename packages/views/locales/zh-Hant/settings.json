@@ -918,7 +918,8 @@
       "direct": "與你直接相關",
       "issues": "你訂閱的任務",
       "projects": "你訂閱的專案",
-      "agents": "AI 代理"
+      "agents": "AI 代理",
+      "apps": "應用程式"
     },
     "others_issues": {
       "label": "別人的任務",
@@ -965,7 +966,7 @@
     "groups": {
       "assignments": {
         "label": "分配",
-        "description": "你被分配或取消分配某個任務時"
+        "description": "當任務指派給你時"
       },
       "status_changes": {
         "label": "狀態變更",
@@ -981,7 +982,7 @@
       },
       "mentions": {
         "label": "提及",
-        "description": "有人 @ 你時，包括 @all 和 @squad"
+        "description": "當有人直接 @提及你時"
       },
       "reactions": {
         "label": "表情回應",
@@ -1001,6 +1002,46 @@
       },
       "chat_replies": {
         "label": "包含聊天回覆"
+      },
+      "issue_subscribed": {
+        "label": "訂閱任務",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "快速建立完成",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "快速建立失敗",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "快速建立待確認",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "自動化暫停",
+        "description": ""
+      },
+      "children_done": {
+        "label": "子任務完成",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "阻塞任務完成",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "@all 提及",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "取消指派",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "負責人變更",
+        "description": ""
       }
     },
     "system": {
@@ -1014,7 +1055,12 @@
       "granted": "當前瀏覽器可以彈出通知橫幅。",
       "denied": "已被瀏覽器攔截。請在瀏覽器設定中為本站點開啟通知權限。",
       "enabled_badge": "已啟用"
-    }
+    },
+    "actionable_only": {
+      "label": "僅限需要我處理的通知",
+      "description": "僅接收直接提及、指派給你本人的任務及下方列出的一律傳送通知。既有通知保留。"
+    },
+    "always_on": "應用程式核准、連線請求、配額提醒和私人專案存取通知一律傳送。"
   },
   "tokens": {
     "title": "API Token",

@@ -83,6 +83,13 @@ func TestWorkspaceOwnerJoinsPrivateProject(t *testing.T) {
 	ctx := context.Background()
 	f := newPrivateProjectFixture(t)
 	removeProjectMemberRow(t, f.projectID, testUserID)
+	// Security notices survive actionable-only mode and a stale stored mute.
+	dbfx.Exec(t, `INSERT INTO notification_preference (workspace_id, user_id, preferences)
+        VALUES ($1, $2, '{"actionable_only":"all", "project_owner_joined":"muted"}'::jsonb)`, testWorkspaceID, f.insider)
+	t.Cleanup(func() {
+		testPool.Exec(context.Background(), `DELETE FROM notification_preference WHERE workspace_id = $1 AND user_id = $2`, testWorkspaceID, f.insider)
+	})
+
 	dbfx.Exec(t, `UPDATE project SET lead_type = 'member', lead_id = $1 WHERE id = $2`, f.insider, f.projectID)
 	t.Cleanup(func() {
 		testPool.Exec(context.Background(), `DELETE FROM inbox_item WHERE workspace_id = $1 AND type = $2`, testWorkspaceID, inboxTypeProjectOwnerJoined)

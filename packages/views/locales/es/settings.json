@@ -928,7 +928,8 @@
       "direct": "Sobre ti",
       "issues": "Tareas a las que te suscribes",
       "projects": "Proyectos a los que te suscribes",
-      "agents": "Agentes"
+      "agents": "Agentes",
+      "apps": "Aplicaciones"
     },
     "others_issues": {
       "label": "Tareas de otras personas",
@@ -975,7 +976,7 @@
     "groups": {
       "assignments": {
         "label": "Asignaciones",
-        "description": "Cuando te asignan o te quitan de una tarea"
+        "description": "Cuando se te asigna una tarea"
       },
       "status_changes": {
         "label": "Cambios de estado",
@@ -991,7 +992,7 @@
       },
       "mentions": {
         "label": "Menciones",
-        "description": "Cuando alguien te @menciona, incluidos @all y @squad"
+        "description": "Cuando alguien te menciona directamente"
       },
       "reactions": {
         "label": "Reacciones",
@@ -1011,6 +1012,46 @@
       },
       "chat_replies": {
         "label": "Incluir respuestas del chat"
+      },
+      "issue_subscribed": {
+        "label": "Suscripción a una tarea",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "Creación rápida completada",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "Error de creación rápida",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "Creación rápida por confirmar",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "Piloto automático pausado",
+        "description": ""
+      },
+      "children_done": {
+        "label": "Subtareas completadas",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "Bloqueos resueltos",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "Menciones @all",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "Sin asignación",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "Cambios de responsable",
+        "description": ""
       }
     },
     "system": {
@@ -1024,7 +1065,12 @@
       "granted": "Este navegador puede mostrar avisos de notificación.",
       "denied": "Bloqueado por tu navegador. Activa las notificaciones para este sitio en la configuración del navegador.",
       "enabled_badge": "Activado"
-    }
+    },
+    "actionable_only": {
+      "label": "Solo lo que me necesita",
+      "description": "Menciones directas y tareas asignadas a ti, además de los avisos obligatorios indicados abajo. Las notificaciones existentes permanecen."
+    },
+    "always_on": "Las aprobaciones de aplicaciones, solicitudes de conexión, avisos de cuota y avisos de acceso a proyectos privados siempre llegan."
   },
   "tokens": {
     "title": "Tokens de API",

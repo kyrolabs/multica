@@ -51,6 +51,48 @@ function renderTab(preferences: Record<string, string> = {}, { prompt = false } 
 }
 
 describe("Inbox notification settings", () => {
+  it.each(["broadcast_mentions", "unassigned", "assignee_changed"] as const)(
+    "shows inherited mute and enables %s independently", async (key) => {
+      renderTab({ mentions: "muted", assignments: "muted" });
+      const control = screen.getByRole("switch", { name: enSettings.notifications.groups[key].label });
+      expect(control).not.toBeChecked();
+      await userEvent.setup().click(control);
+      expect(mutate).toHaveBeenCalledWith({ mentions: "muted", assignments: "muted", [key]: "all" }, expect.anything());
+    },
+  );
+
+  it("keeps protected notices always on without switches", () => {
+    renderTab();
+    for (const name of ["Project owner joined", "App approval requests", "App approval reminders", "App connection requests", "Autopilot quota exceeded", "App call quota exceeded"]) {
+      expect(screen.queryByRole("switch", { name })).toBeNull();
+    }
+    expect(screen.getByText(enSettings.notifications.always_on)).toBeVisible();
+    expect(screen.getAllByRole("switch")[0]).toHaveAccessibleName("Only what needs me");
+  });
+
+  it("enables actionable-only without changing event choices", async () => {
+    const user = userEvent.setup();
+    renderTab({ comments: "muted" });
+    const control = screen.getByRole("switch", { name: "Only what needs me" });
+    expect(control).not.toBeChecked();
+    expect(control).toHaveAccessibleDescription(enSettings.notifications.actionable_only.description);
+    await user.click(control);
+    expect(mutate).toHaveBeenCalledWith({ comments: "muted", actionable_only: "all" }, expect.anything());
+  });
+
+  it.each([
+    "broadcast_mentions", "unassigned", "assignee_changed", "issue_subscribed", "quick_create_done", "quick_create_failed", "quick_create_unconfirmed",
+    "autopilot_paused",
+    "children_done", "blockers_done",
+  ] as const)("saves the independent %s switch", async (key) => {
+    const user = userEvent.setup();
+    renderTab();
+    const control = screen.getByRole("switch", { name: enSettings.notifications.groups[key].label });
+    expect(control).toBeChecked();
+    await user.click(control);
+    expect(mutate).toHaveBeenCalledWith({ [key]: "muted" }, expect.anything());
+  });
+
   it("groups the events by how they reach you", () => {
     renderTab({ updates: "muted" });
     const inbox = screen.getByRole("region", { name: "Inbox" });
@@ -59,9 +101,13 @@ describe("Inbox notification settings", () => {
       (el) => el.textContent,
     );
     expect(lines).toEqual([
+      "Only what needs me",
       "About you",
       "Assignments",
+      "Unassigned",
+      "Assignee changes",
       "Mentions",
+      "@all mentions",
       "Reactions",
       "Issues you subscribe to",
       "Other people's issues",
@@ -69,10 +115,17 @@ describe("Inbox notification settings", () => {
       "Comments",
       "Include squad handoffs",
       "Priority & due date",
+      "Subscribed to an issue",
+      "Sub-issues completed",
+      "Blockers completed",
       "Projects you subscribe to",
       "New issues",
       "Agents",
       "Agent activity",
+      "Quick create completed",
+      "Quick create failed",
+      "Quick create needs confirmation",
+      "Autopilot paused",
     ]);
     expect(within(inbox).getByRole("switch", { name: "Priority & due date" })).not.toBeChecked();
     expect(within(inbox).getByRole("switch", { name: "Comments" })).toBeChecked();

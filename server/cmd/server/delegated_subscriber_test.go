@@ -459,6 +459,9 @@ func TestUnsubscribeIsDurableAgainstAutoRules(t *testing.T) {
 // Which statuses ARE handoffs is issueStatusIsHandoff's job and is covered by
 // TestIssueStatusIsHandoff; this table covers the routing on top of that answer.
 func TestDeliverDelegated(t *testing.T) {
+	if !deliverDelegated("new_comment", false, "member") {
+		t.Fatal("delegated subscriber must receive a human reply")
+	}
 	cases := []struct {
 		name      string
 		notifType string
@@ -473,13 +476,13 @@ func TestDeliverDelegated(t *testing.T) {
 		{"delegated gets the handoff", "status_changed", true, true},
 
 		{"delegated always gets direct mentions", "mentioned", false, true},
-		{"delegated always gets comments", "new_comment", false, true},
+		{"delegated skips routine comments", "new_comment", false, false},
 		{"delegated always gets failures", "task_failed", false, true},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := deliverDelegated(tc.notifType, tc.handoff); got != tc.want {
+			if got := deliverDelegated(tc.notifType, tc.handoff, "agent"); got != tc.want {
 				t.Fatalf("deliverDelegated(%q, %v) = %v, want %v",
 					tc.notifType, tc.handoff, got, tc.want)
 			}

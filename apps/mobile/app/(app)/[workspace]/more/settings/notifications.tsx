@@ -26,10 +26,17 @@ const INBOX_GROUPS: {
   labelKey: string;
   descriptionKey?: string;
 }[] = [
+  { key: "actionable_only", labelKey: "groups.actionable_only", descriptionKey: "groups.actionable_only_description" },
   {
     key: "assignments",
     labelKey: "groups.assignments",
     descriptionKey: "groups.assignments_description",
+  },
+  {
+    key: "unassigned", labelKey: "groups.unassigned",
+  },
+  {
+    key: "assignee_changed", labelKey: "groups.assignee_changed",
   },
   {
     key: "status_changes",
@@ -44,6 +51,9 @@ const INBOX_GROUPS: {
     key: "mentions",
     labelKey: "groups.mentions",
     descriptionKey: "groups.mentions_description",
+  },
+  {
+    key: "broadcast_mentions", labelKey: "groups.broadcast_mentions",
   },
   {
     key: "reactions",
@@ -65,6 +75,13 @@ const INBOX_GROUPS: {
     labelKey: "groups.agent_activity",
     descriptionKey: "groups.agent_activity_description",
   },
+  { key: "issue_subscribed", labelKey: "groups.issue_subscribed" },
+  { key: "children_done", labelKey: "groups.children_done" },
+  { key: "blockers_done", labelKey: "groups.blockers_done" },
+  { key: "quick_create_done", labelKey: "groups.quick_create_done" },
+  { key: "quick_create_failed", labelKey: "groups.quick_create_failed" },
+  { key: "quick_create_unconfirmed", labelKey: "groups.quick_create_unconfirmed" },
+  { key: "autopilot_paused", labelKey: "groups.autopilot_paused" },
 ];
 
 export default function NotificationsSettingsScreen() {
@@ -131,10 +148,16 @@ export default function NotificationsSettingsScreen() {
                   ) : null}
                 </View>
                 <Switch
+                  accessibilityLabel={t(group.labelKey)}
                   checked={enabled}
                   onCheckedChange={(checked) => onToggle(group.key, checked)}
                 />
               </View>
+              {group.key === "actionable_only" && (
+                <Text className="px-4 pb-3 text-xs text-muted-foreground">
+                  {t("groups.always_on")}
+                </Text>
+              )}
               {group.key === "comments" && enabled && (
                 <>
                   <Separator />

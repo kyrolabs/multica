@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -47,15 +47,7 @@ import {
   SettingsSection,
   SettingsTab,
 } from "./settings-layout";
-
-// Inbox event groups, by how the event reaches you. `system_notifications`
-// is a sibling preference key but lives in its own section below.
-const INBOX_CATEGORIES = [
-  { key: "direct", groups: ["assignments", "mentions", "reactions"] },
-  { key: "issues", groups: ["status_changes", "comments", "updates"] },
-  { key: "projects", groups: ["new_issues"] },
-  { key: "agents", groups: ["agent_activity"] },
-] as const;
+import { INBOX_CATEGORIES } from "./notification-categories";
 
 // The actions of yours that can archive an issue's notifications, one key
 // each, as the custom choice lists them: those that settle the issue, then
@@ -87,6 +79,7 @@ const AUTO_ARCHIVE_PRESET_ORDER: readonly AutoArchivePreset[] = ["never", "compl
 export function NotificationsTab() {
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
+  const actionableDescriptionId = useId();
   const p = useWorkspacePaths();
   const { data } = useQuery(notificationPreferenceOptions(wsId));
   const mutation = useUpdateNotificationPreferences();
@@ -160,6 +153,25 @@ export function NotificationsTab() {
         anchor="inbox"
       >
         <SettingsCard>
+          <SettingsRow
+            anchor="actionable_only"
+            label={t(($) => $.notifications.actionable_only.label)}
+            description={
+              <span id={actionableDescriptionId}>
+                {t(($) => $.notifications.actionable_only.description)}
+              </span>
+            }
+          >
+            <Switch
+              checked={notificationPreferenceValue(preferences, "actionable_only") === "all"}
+              aria-label={t(($) => $.notifications.actionable_only.label)}
+              aria-describedby={actionableDescriptionId}
+              onCheckedChange={(checked) => handleToggle("actionable_only", checked)}
+            />
+          </SettingsRow>
+          <p className="px-4 py-3 text-caption text-muted-foreground">
+            {t(($) => $.notifications.always_on)}
+          </p>
           {INBOX_CATEGORIES.map((category, index) => (
             <Fragment key={category.key}>
               <div

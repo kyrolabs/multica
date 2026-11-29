@@ -928,7 +928,8 @@
       "direct": "Vous concernant",
       "issues": "Tâches que vous suivez",
       "projects": "Projets que vous suivez",
-      "agents": "Agents"
+      "agents": "Agents",
+      "apps": "Applications"
     },
     "others_issues": {
       "label": "Tâches des autres",
@@ -975,7 +976,7 @@
     "groups": {
       "assignments": {
         "label": "Assignations",
-        "description": "Quand une tâche vous est assignée ou retirée"
+        "description": "Lorsqu’une tâche vous est assignée"
       },
       "status_changes": {
         "label": "Changements de statut",
@@ -991,7 +992,7 @@
       },
       "mentions": {
         "label": "Mentions",
-        "description": "Quand quelqu'un vous @mentionne, y compris via @all et @squad"
+        "description": "Lorsqu’une personne vous @mentionne directement"
       },
       "reactions": {
         "label": "Réactions",
@@ -1011,6 +1012,46 @@
       },
       "chat_replies": {
         "label": "Inclure les réponses du chat"
+      },
+      "issue_subscribed": {
+        "label": "Abonnement à une tâche",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "Création rapide terminée",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "Échec de création rapide",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "Création rapide à confirmer",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "Automatisation en pause",
+        "description": ""
+      },
+      "children_done": {
+        "label": "Sous-tâches terminées",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "Blocages résolus",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "Mentions @all",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "Désassignation",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "Changements de responsable",
+        "description": ""
       }
     },
     "system": {
@@ -1024,7 +1065,12 @@
       "granted": "Ce navigateur peut afficher des bannières de notification.",
       "denied": "Bloqué par votre navigateur. Activez les notifications pour ce site dans ses réglages.",
       "enabled_badge": "Activé"
-    }
+    },
+    "actionable_only": {
+      "label": "Seulement ce qui me concerne",
+      "description": "Mentions directes et tâches qui vous sont assignées, plus les avis toujours envoyés ci-dessous. Les notifications existantes restent."
+    },
+    "always_on": "Les approbations d’application, demandes de connexion, alertes de quota et avis d’accès aux projets privés sont toujours envoyés."
   },
   "tokens": {
     "title": "Jetons d'API",

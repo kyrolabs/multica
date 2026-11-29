@@ -26,7 +26,7 @@ type Notification struct {
 	// LoadPreferences. Nil makes Deliver read this recipient's own.
 	Preferences Preferences
 	// IgnorePreferences delivers a mutable type even when the recipient
-	// muted its group.
+	// muted its group. Actionable-only filtering still applies.
 	IgnorePreferences bool
 }
 
@@ -45,14 +45,15 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 	if !ok {
 		return db.InboxItem{}, false, fmt.Errorf("inbox: unregistered notification type %q", n.Params.Type)
 	}
-	if group != "" && !n.IgnorePreferences && n.Params.RecipientType == "member" {
+	if group != "" && n.Params.RecipientType == "member" {
 		prefs := n.Preferences
 		if prefs == nil {
 			prefs = LoadPreferences(ctx, queries, n.Params.WorkspaceID, []pgtype.UUID{n.Params.RecipientID})
 		}
 		recipientPrefs := prefs[util.UUIDToString(n.Params.RecipientID)]
-		if Muted(recipientPrefs, n.Params.Type) ||
-			MutedSquadHandoff(recipientPrefs, n.Params.Type, n.Params.Details) {
+		if (recipientPrefs[ActionableOnlyPref] == "all" && !Actionable(n.Params.Type, n.Params.Details)) ||
+			(!n.IgnorePreferences && (MutedNotification(recipientPrefs, n.Params.Type, n.Params.Details) ||
+				MutedSquadHandoff(recipientPrefs, n.Params.Type, n.Params.Details))) {
 			return db.InboxItem{}, false, nil
 		}
 	}

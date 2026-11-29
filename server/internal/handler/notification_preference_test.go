@@ -551,3 +551,25 @@ func TestAutoArchivePromptResolvesEveryPendingWorkspace(t *testing.T) {
 		t.Errorf("another member's prompt changed: %#v", prefs)
 	}
 }
+
+func TestActionableNotificationPreferenceKeys(t *testing.T) {
+	for _, key := range []string{
+		"broadcast_mentions", "unassigned", "assignee_changed", "actionable_only", "issue_subscribed", "quick_create_done", "quick_create_failed", "quick_create_unconfirmed",
+		"autopilot_paused", "children_done", "blockers_done",
+	} {
+		for _, value := range []string{"all", "muted"} {
+			t.Run(key+"/"+value, func(t *testing.T) {
+				body, err := json.Marshal(map[string]any{"preferences": map[string]string{key: value}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				recorder := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPatch, "/api/notification-preferences", strings.NewReader(string(body)))
+				prefs, ok := decodeNotificationPreferenceRequest(recorder, req)
+				if !ok || prefs[key] != value {
+					t.Fatalf("preference rejected: %s %s: %s", key, value, recorder.Body.String())
+				}
+			})
+		}
+	}
+}

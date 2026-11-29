@@ -44,8 +44,8 @@ func TestMutedGroupSplit(t *testing.T) {
 		{"muted reactions drops reaction_added", map[string]string{"reactions": "muted"}, "reaction_added", true},
 		{"muted comments still delivers reactions", map[string]string{"comments": "muted"}, "reaction_added", false},
 
-		// Types outside the map are always delivered.
-		{"unconfigurable type always delivered", map[string]string{"comments": "muted"}, "children_done", false},
+		// Unrelated groups remain enabled.
+		{"unrelated type still delivered", map[string]string{"comments": "muted"}, "children_done", false},
 	}
 
 	for _, tc := range cases {
@@ -116,7 +116,7 @@ func TestWithLegacyDefaults(t *testing.T) {
 }
 
 // App results follow the agent-activity group; the requests that stop an
-// agent until the person answers can never be muted.
+// agent until the person answers are always delivered.
 func TestConnectedAppTypeGroups(t *testing.T) {
 	muted := map[string]string{GroupAgentActivity: "muted"}
 	if !Muted(muted, "app_action_result") {
@@ -124,7 +124,7 @@ func TestConnectedAppTypeGroups(t *testing.T) {
 	}
 	for _, notifType := range []string{"app_action_requested", "app_action_reminder", "app_connect_requested"} {
 		if Muted(muted, notifType) {
-			t.Errorf("%s must always be delivered", notifType)
+			t.Errorf("%s must not follow agent_activity", notifType)
 		}
 	}
 }
@@ -319,5 +319,15 @@ func TestMutedSquadHandoff(t *testing.T) {
 				t.Fatalf("MutedSquadHandoff = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPrivateProjectAccessNoticeCannotBeMuted(t *testing.T) {
+	group, ok := Group("project_owner_joined")
+	if !ok || group != "" {
+		t.Fatalf("private-project access notice group = %q, registered = %v", group, ok)
+	}
+	if Muted(map[string]string{"project_owner_joined": "muted"}, "project_owner_joined") {
+		t.Fatal("a stale preference must not mute the security notice")
 	}
 }

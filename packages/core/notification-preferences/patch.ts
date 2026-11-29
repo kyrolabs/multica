@@ -10,6 +10,17 @@ type PreferenceValues = Record<PreferenceKey, string | undefined>;
  * `autoArchiveOnByDefault` in server/internal/inbox/auto_archive.go).
  */
 const PREFERENCE_DEFAULTS: { [K in PreferenceKey]-?: NonNullable<NotificationPreferences[K]> } = {
+  broadcast_mentions: "all",
+  unassigned: "all",
+  assignee_changed: "all",
+  actionable_only: "muted",
+  issue_subscribed: "all",
+  quick_create_done: "all",
+  quick_create_failed: "all",
+  quick_create_unconfirmed: "all",
+  autopilot_paused: "all",
+  children_done: "all",
+  blockers_done: "all",
   assignments: "all",
   status_changes: "muted",
   comments: "all",
@@ -33,6 +44,13 @@ const PREFERENCE_DEFAULTS: { [K in PreferenceKey]-?: NonNullable<NotificationPre
   others_issues: "key_updates",
 };
 
+// Split controls inherit the previous group until explicitly set.
+const INHERITED_PREFERENCES: Partial<Record<PreferenceKey, PreferenceKey>> = {
+  broadcast_mentions: "mentions",
+  unassigned: "assignments",
+  assignee_changed: "assignments",
+};
+
 const PREFERENCE_KEYS = Object.keys(PREFERENCE_DEFAULTS) as PreferenceKey[];
 
 /** The effective value of a preference, filling in its default. */
@@ -40,7 +58,8 @@ export function notificationPreferenceValue<K extends PreferenceKey>(
   preferences: NotificationPreferences,
   key: K,
 ): NonNullable<NotificationPreferences[K]> {
-  return (preferences[key] ?? PREFERENCE_DEFAULTS[key]) as NonNullable<NotificationPreferences[K]>;
+  const inherited = INHERITED_PREFERENCES[key];
+  return (preferences[key] ?? (inherited ? preferences[inherited] : undefined) ?? PREFERENCE_DEFAULTS[key]) as NonNullable<NotificationPreferences[K]>;
 }
 
 /** Set a value on a copy, dropping the key when it is the default. */
@@ -50,7 +69,7 @@ function withValue(
   value: string,
 ): NotificationPreferences {
   const next = { ...preferences } as PreferenceValues;
-  if (value === PREFERENCE_DEFAULTS[key]) {
+  if (!INHERITED_PREFERENCES[key] && value === PREFERENCE_DEFAULTS[key]) {
     delete next[key];
   } else {
     next[key] = value;
@@ -69,6 +88,8 @@ export function deriveNotificationPreferencePatch(
   const patch = {} as PreferenceValues;
 
   for (const key of PREFERENCE_KEYS) {
+    // A parent toggle must not pin its still-inherited children.
+    if (INHERITED_PREFERENCES[key] && previous[key] === next[key]) continue;
     const previousValue = notificationPreferenceValue(previous, key);
     const nextValue = notificationPreferenceValue(next, key);
     if (previousValue !== nextValue) {
@@ -115,7 +136,11 @@ export function rollbackNotificationPreferencePatch(
     ) {
       continue;
     }
-    next = withValue(next, key, notificationPreferenceValue(previous, key));
+    if (INHERITED_PREFERENCES[key] && previous[key] === undefined) {
+      delete next[key];
+    } else {
+      next = withValue(next, key, notificationPreferenceValue(previous, key));
+    }
   }
 
   return next;

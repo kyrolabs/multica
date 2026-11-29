@@ -7,6 +7,30 @@ import {
 } from "./patch";
 
 describe("notification preference patches", () => {
+  it.each([
+    ["broadcast_mentions", "mentions"],
+    ["unassigned", "assignments"],
+    ["assignee_changed", "assignments"],
+  ] as const)("preserves inherited %s and its first independent toggle", (key, parent) => {
+    const previous = { [parent]: "muted" } as const;
+    expect(notificationPreferenceValue(previous, key)).toBe("muted");
+    const next = { ...previous, [key]: "all" } as const;
+    const patch = deriveNotificationPreferencePatch(previous, next);
+    expect(patch).toEqual({ [key]: "all" });
+    const optimistic = applyNotificationPreferencePatch(previous, patch);
+    expect(optimistic).toEqual(next);
+    expect(notificationPreferenceValue(optimistic, key)).toBe("all");
+    expect(rollbackNotificationPreferencePatch(optimistic, patch, previous)).toEqual(previous);
+    expect(deriveNotificationPreferencePatch(previous, { [parent]: "all" })).toEqual({ [parent]: "all" });
+    expect(notificationPreferenceValue({ [parent]: "all", [key]: "muted" }, key)).toBe("muted");
+  });
+
+  it("keeps actionable-only opt-in and reversible", () => {
+    expect(notificationPreferenceValue({}, "actionable_only")).toBe("muted");
+    expect(deriveNotificationPreferencePatch({}, { actionable_only: "all" })).toEqual({ actionable_only: "all" });
+    expect(deriveNotificationPreferencePatch({ actionable_only: "all" }, {})).toEqual({ actionable_only: "muted" });
+  });
+
   it("persists, enables and rolls back chat replies independently of comments", () => {
     const current = { comments: "muted" } as const;
     const muted = { ...current, chat_replies: "muted" } as const;

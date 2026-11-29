@@ -928,7 +928,8 @@
       "direct": "About you",
       "issues": "Issues you subscribe to",
       "projects": "Projects you subscribe to",
-      "agents": "Agents"
+      "agents": "Agents",
+      "apps": "Apps"
     },
     "others_issues": {
       "label": "Other people's issues",
@@ -975,7 +976,7 @@
     "groups": {
       "assignments": {
         "label": "Assignments",
-        "description": "When you are assigned or unassigned from an issue"
+        "description": "When an issue is assigned to you"
       },
       "status_changes": {
         "label": "Status changes",
@@ -991,7 +992,7 @@
       },
       "mentions": {
         "label": "Mentions",
-        "description": "When someone @mentions you, including @all and @squad"
+        "description": "When someone @mentions you directly"
       },
       "reactions": {
         "label": "Reactions",
@@ -1011,6 +1012,46 @@
       },
       "chat_replies": {
         "label": "Include chat replies"
+      },
+      "issue_subscribed": {
+        "label": "Subscribed to an issue",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "Quick create completed",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "Quick create failed",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "Quick create needs confirmation",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "Autopilot paused",
+        "description": ""
+      },
+      "children_done": {
+        "label": "Sub-issues completed",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "Blockers completed",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "@all mentions",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "Unassigned",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "Assignee changes",
+        "description": ""
       }
     },
     "system": {
@@ -1024,7 +1065,12 @@
       "granted": "This browser can show notification banners.",
       "denied": "Blocked by your browser. Enable notifications for this site in your browser settings.",
       "enabled_badge": "Enabled"
-    }
+    },
+    "actionable_only": {
+      "label": "Only what needs me",
+      "description": "Direct @mentions and tasks assigned to you, plus the always-on notices below. Existing notifications stay."
+    },
+    "always_on": "App approvals, connection requests, quota notices and private-project access notices always arrive."
   },
   "tokens": {
     "title": "API tokens",

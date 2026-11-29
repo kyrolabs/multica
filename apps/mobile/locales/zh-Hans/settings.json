@@ -67,14 +67,14 @@
   "email_fixed": "邮箱在注册时设置，无法在这里修改。",
   "groups": {
     "assignments": "分配给我的",
-    "assignments_description": "任务分配给我或取消分配给我时。",
+    "assignments_description": "当任务指派给你时",
     "status_changes": "状态变更",
     "comments": "评论",
     "comments_description": "你订阅的任务有新评论时。",
     "squad_handoffs": "包含小队内部交接",
     "squad_handoffs_description": "小队队长给成员派活、成员向队长回报的评论。@你、智能体运行失败和小队收尾时的最终回报照常通知。",
     "mentions": "提及",
-    "mentions_description": "有人用 @ 提到你时，包括 @all 和 @squad。",
+    "mentions_description": "当有人直接 @提及你时",
     "reactions": "表情回应",
     "reactions_description": "有人对你创建的任务或你写的评论添加表情时。",
     "updates": "优先级与截止日期",
@@ -86,6 +86,19 @@
     "inbox_notifications": "收件箱通知",
     "system": "系统",
     "system_notifications": "系统通知",
-    "chat_replies": "包含聊天回复"
+    "chat_replies": "包含聊天回复",
+    "broadcast_mentions": "@all 提及",
+    "unassigned": "取消指派",
+    "assignee_changed": "负责人变更",
+    "issue_subscribed": "订阅任务",
+    "children_done": "子任务完成",
+    "blockers_done": "阻塞任务完成",
+    "quick_create_done": "快速创建完成",
+    "quick_create_failed": "快速创建失败",
+    "quick_create_unconfirmed": "快速创建待确认",
+    "autopilot_paused": "自动化暂停",
+    "actionable_only": "仅限需要我处理的通知",
+    "actionable_only_description": "仅接收直接提及、指派给你本人的任务，以及下方列出的必发通知。已有通知保留。",
+    "always_on": "应用审批、连接请求、配额提醒和私有项目访问通知始终发送。"
   }
 }

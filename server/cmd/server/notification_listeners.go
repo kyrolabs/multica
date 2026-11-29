@@ -63,23 +63,11 @@ var parentBubbleNotifTypes = map[string]bool{
 	"status_changed": true,
 }
 
-// delegatedAlwaysNotifTypes are the events a DELEGATED subscriber (reason=
-// 'delegated' — an agent created this issue on their behalf, MUL-5483) receives
-// unconditionally: they are addressed at the human directly, carry the agent's
-// result, or are exceptions that stall the work until a human looks.
-//
-// new_comment is here because an agent posts its result as a comment: muting
-// status changes must not leave the human with no signal that the work they
-// started was answered (MUL-9314). The inbox keeps one row per issue, so a
-// comment lands on the row a handoff would light anyway.
-//
-// An agent that cannot proceed reaches the human as a blocked status change,
-// which the handoff rule in deliverDelegated delivers to a member who turned
-// status changes on, and as the comment explaining the blocker, which always
-// arrives.
+// delegatedAlwaysNotifTypes keeps direct requests and stalled work visible.
+// Routine agent comments stay on the issue; human replies, mentions and
+// handoff statuses notify.
 var delegatedAlwaysNotifTypes = map[string]bool{
 	"mentioned":   true,
-	"new_comment": true,
 	"task_failed": true,
 }
 
@@ -151,7 +139,10 @@ func issueStatusIsHandoff(
 // statusIsHandoff is the resolved issueStatusIsHandoff answer for the issue's
 // current status, so the catalog is read once per notification rather than once
 // per subscriber row.
-func deliverDelegated(notifType string, statusIsHandoff bool) bool {
+func deliverDelegated(notifType string, statusIsHandoff bool, actorType string) bool {
+	if notifType == "new_comment" && actorType != "agent" {
+		return true
+	}
 	if delegatedAlwaysNotifTypes[notifType] {
 		return true
 	}
@@ -674,7 +665,7 @@ func notifyIssueSubscribers(
 			func() bool { return bystander.isSomeoneElses(subID) })
 		switch delivery {
 		case inbox.DeliveryDelegated:
-			if !deliverDelegated(notifType, statusIsHandoff) {
+			if !deliverDelegated(notifType, statusIsHandoff, e.ActorType) {
 				tierSuppressed[subID] = true
 				continue
 			}

@@ -67,14 +67,14 @@
   "email_fixed": "Email is set at sign-up and can't be changed here.",
   "groups": {
     "assignments": "Assignments",
-    "assignments_description": "Assigned or unassigned.",
+    "assignments_description": "When an issue is assigned to you",
     "status_changes": "Status changes",
     "comments": "Comments",
     "comments_description": "New comments on issues you're subscribed to.",
     "squad_handoffs": "Include squad handoffs",
     "squad_handoffs_description": "Comments a squad's leader and agents pass work to each other with. @mentions of you, failed agent runs and the report a squad finishes with still arrive.",
     "mentions": "Mentions",
-    "mentions_description": "When someone @mentions you, including @all and @squad.",
+    "mentions_description": "When someone @mentions you directly",
     "reactions": "Reactions",
     "reactions_description": "When someone reacts to an issue you created or a comment you wrote.",
     "updates": "Priority & due date",
@@ -86,6 +86,19 @@
     "inbox_notifications": "Inbox notifications",
     "system": "System",
     "system_notifications": "System notifications",
-    "chat_replies": "Include chat replies"
+    "chat_replies": "Include chat replies",
+    "broadcast_mentions": "@all mentions",
+    "unassigned": "Unassigned",
+    "assignee_changed": "Assignee changes",
+    "issue_subscribed": "Subscribed to an issue",
+    "children_done": "Sub-issues completed",
+    "blockers_done": "Blockers completed",
+    "quick_create_done": "Quick create completed",
+    "quick_create_failed": "Quick create failed",
+    "quick_create_unconfirmed": "Quick create needs confirmation",
+    "autopilot_paused": "Autopilot paused",
+    "actionable_only": "Only what needs me",
+    "actionable_only_description": "Direct @mentions and tasks assigned to you, plus the always-on notices below. Existing notifications stay.",
+    "always_on": "App approvals, connection requests, quota notices and private-project access notices always arrive."
   }
 }

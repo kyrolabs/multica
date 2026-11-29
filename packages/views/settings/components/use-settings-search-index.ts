@@ -9,17 +9,9 @@ import { useT } from "../../i18n";
 import type { SettingsSearchEntry } from "./settings-search";
 import { CHANNEL_INTEGRATIONS } from "./settings-navigation";
 import { browserNotificationSettingAvailable } from "./browser-notification-setting";
+import { INBOX_CATEGORIES } from "./notification-categories";
 
-const NOTIFICATION_GROUPS = [
-  "assignments",
-  "status_changes",
-  "comments",
-  "mentions",
-  "reactions",
-  "updates",
-  "new_issues",
-  "agent_activity",
-] as const;
+const NOTIFICATION_GROUPS = INBOX_CATEGORIES.flatMap((category) => category.groups);
 
 export interface SettingsSearchPage {
   value: string;
@@ -187,6 +179,12 @@ export function useSettingsSearchIndex(
         anchor: "issue",
         title: t(($) => $.preferences.issue_fields_title),
         description: t(($) => $.issue.description),
+      },
+      {
+        tab: "notifications",
+        anchor: "actionable_only",
+        title: t(($) => $.notifications.actionable_only.label),
+        description: t(($) => $.notifications.actionable_only.description),
       },
       ...NOTIFICATION_GROUPS.map((group) => ({
         tab: "notifications",

@@ -28,6 +28,18 @@ import (
 // `after_auto_archive` is a legacy preference kept accepted for older
 // clients; current clients always stay on an auto-archived issue.
 var validNotifGroups = map[string]bool{
+	"broadcast_mentions":       true,
+	"unassigned":               true,
+	"assignee_changed":         true,
+	"actionable_only":          true,
+	"issue_subscribed":         true,
+	"quick_create_done":        true,
+	"quick_create_failed":      true,
+	"quick_create_unconfirmed": true,
+	"autopilot_paused":         true,
+	"children_done":            true,
+	"blockers_done":            true,
+
 	"assignments":                   true,
 	"status_changes":                true,
 	"comments":                      true,

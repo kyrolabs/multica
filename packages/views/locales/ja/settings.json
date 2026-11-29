@@ -918,7 +918,8 @@
       "direct": "あなたに関するもの",
       "issues": "購読中のタスク",
       "projects": "購読中のプロジェクト",
-      "agents": "エージェント"
+      "agents": "エージェント",
+      "apps": "アプリ"
     },
     "others_issues": {
       "label": "他の人のタスク",
@@ -965,7 +966,7 @@
     "groups": {
       "assignments": {
         "label": "担当の割り当て",
-        "description": "タスクの担当者に割り当てられたとき、または解除されたとき"
+        "description": "自分にタスクが割り当てられたとき"
       },
       "status_changes": {
         "label": "ステータス変更",
@@ -981,7 +982,7 @@
       },
       "mentions": {
         "label": "メンション",
-        "description": "誰かがあなたを @メンションしたとき（@all と @squad を含む）"
+        "description": "自分が直接 @メンションされたとき"
       },
       "reactions": {
         "label": "リアクション",
@@ -1001,6 +1002,46 @@
       },
       "chat_replies": {
         "label": "チャットの返信を含める"
+      },
+      "issue_subscribed": {
+        "label": "タスクの購読",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "クイック作成の完了",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "クイック作成の失敗",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "クイック作成の確認待ち",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "オートパイロットの一時停止",
+        "description": ""
+      },
+      "children_done": {
+        "label": "サブタスクの完了",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "ブロッカーの解消",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "@all メンション",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "担当解除",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "担当者の変更",
+        "description": ""
       }
     },
     "system": {
@@ -1014,7 +1055,12 @@
       "granted": "このブラウザは通知バナーを表示できます。",
       "denied": "ブラウザによってブロックされています。ブラウザの設定でこのサイトの通知を許可してください。",
       "enabled_badge": "有効"
-    }
+    },
+    "actionable_only": {
+      "label": "自分の対応が必要なものだけ",
+      "description": "直接メンションと自分へのタスク割り当て、および以下の必須通知だけを受け取ります。既存の通知は残ります。"
+    },
+    "always_on": "アプリの承認、接続リクエスト、上限の通知、非公開プロジェクトへのアクセス通知は常に届きます。"
   },
   "tokens": {
     "title": "API トークン",

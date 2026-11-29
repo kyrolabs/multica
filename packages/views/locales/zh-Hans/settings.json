@@ -918,7 +918,8 @@
       "direct": "与你直接相关",
       "issues": "你订阅的任务",
       "projects": "你订阅的项目",
-      "agents": "智能体"
+      "agents": "智能体",
+      "apps": "应用"
     },
     "others_issues": {
       "label": "别人的任务",
@@ -965,7 +966,7 @@
     "groups": {
       "assignments": {
         "label": "分配",
-        "description": "你被分配或取消分配某个任务时"
+        "description": "当任务指派给你时"
       },
       "status_changes": {
         "label": "状态变更",
@@ -981,7 +982,7 @@
       },
       "mentions": {
         "label": "提及",
-        "description": "有人 @ 你时，包括 @all 和 @squad"
+        "description": "当有人直接 @提及你时"
       },
       "reactions": {
         "label": "表情回应",
@@ -1001,6 +1002,46 @@
       },
       "chat_replies": {
         "label": "包含聊天回复"
+      },
+      "issue_subscribed": {
+        "label": "订阅任务",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "快速创建完成",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "快速创建失败",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "快速创建待确认",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "自动化暂停",
+        "description": ""
+      },
+      "children_done": {
+        "label": "子任务完成",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "阻塞任务完成",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "@all 提及",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "取消指派",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "负责人变更",
+        "description": ""
       }
     },
     "system": {
@@ -1014,7 +1055,12 @@
       "granted": "当前浏览器可以弹出通知横幅。",
       "denied": "已被浏览器拦截。请在浏览器设置中为本站点开启通知权限。",
       "enabled_badge": "已启用"
-    }
+    },
+    "actionable_only": {
+      "label": "仅限需要我处理的通知",
+      "description": "仅接收直接提及、指派给你本人的任务，以及下方列出的必发通知。已有通知保留。"
+    },
+    "always_on": "应用审批、连接请求、配额提醒和私有项目访问通知始终发送。"
   },
   "tokens": {
     "title": "API Token",

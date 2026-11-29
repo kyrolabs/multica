@@ -918,7 +918,8 @@
       "direct": "나와 직접 관련된 것",
       "issues": "구독 중인 태스크",
       "projects": "구독 중인 프로젝트",
-      "agents": "에이전트"
+      "agents": "에이전트",
+      "apps": "앱"
     },
     "others_issues": {
       "label": "다른 사람의 태스크",
@@ -965,7 +966,7 @@
     "groups": {
       "assignments": {
         "label": "할당",
-        "description": "태스크에 할당되거나 할당 해제될 때"
+        "description": "작업이 본인에게 할당될 때"
       },
       "status_changes": {
         "label": "상태 변경",
@@ -981,7 +982,7 @@
       },
       "mentions": {
         "label": "멘션",
-        "description": "누군가 나를 @멘션할 때(@all, @squad 포함)"
+        "description": "누군가 나를 직접 @멘션할 때"
       },
       "reactions": {
         "label": "반응",
@@ -1001,6 +1002,46 @@
       },
       "chat_replies": {
         "label": "채팅 답변 포함"
+      },
+      "issue_subscribed": {
+        "label": "작업 구독",
+        "description": ""
+      },
+      "quick_create_done": {
+        "label": "빠른 생성 완료",
+        "description": ""
+      },
+      "quick_create_failed": {
+        "label": "빠른 생성 실패",
+        "description": ""
+      },
+      "quick_create_unconfirmed": {
+        "label": "빠른 생성 확인 필요",
+        "description": ""
+      },
+      "autopilot_paused": {
+        "label": "자동화 일시 중지",
+        "description": ""
+      },
+      "children_done": {
+        "label": "하위 작업 완료",
+        "description": ""
+      },
+      "blockers_done": {
+        "label": "차단 작업 완료",
+        "description": ""
+      },
+      "broadcast_mentions": {
+        "label": "@all 멘션",
+        "description": ""
+      },
+      "unassigned": {
+        "label": "담당 해제",
+        "description": ""
+      },
+      "assignee_changed": {
+        "label": "담당자 변경",
+        "description": ""
       }
     },
     "system": {
@@ -1014,7 +1055,12 @@
       "granted": "이 브라우저에서 알림 배너를 표시할 수 있습니다.",
       "denied": "브라우저에서 차단되었습니다. 브라우저 설정에서 이 사이트의 알림을 허용하세요.",
       "enabled_badge": "사용 중"
-    }
+    },
+    "actionable_only": {
+      "label": "내 대응이 필요한 항목만",
+      "description": "직접 멘션과 본인에게 할당된 작업, 아래의 필수 알림만 전달됩니다. 기존 알림은 유지됩니다."
+    },
+    "always_on": "앱 승인, 연결 요청, 할당량 알림 및 비공개 프로젝트 접근 알림은 항상 전달됩니다."
   },
   "tokens": {
     "title": "API 토큰",

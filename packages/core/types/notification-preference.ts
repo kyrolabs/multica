@@ -1,4 +1,16 @@
 export type NotificationGroupKey =
+  | "broadcast_mentions"
+  | "unassigned"
+  | "assignee_changed"
+  | "actionable_only"
+  | "issue_subscribed"
+  | "quick_create_done"
+  | "quick_create_failed"
+  | "quick_create_unconfirmed"
+  | "autopilot_paused"
+  | "children_done"
+  | "blockers_done"
+
   | "assignments"
   | "status_changes"
   | "comments"

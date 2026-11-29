@@ -67,14 +67,14 @@
   "email_fixed": "信箱在註冊時設定，無法在這裡修改。",
   "groups": {
     "assignments": "分配給我的",
-    "assignments_description": "任務分配給我或取消分配給我時。",
+    "assignments_description": "當任務指派給你時",
     "status_changes": "狀態變更",
     "comments": "評論",
     "comments_description": "你訂閱的任務有新評論時。",
     "squad_handoffs": "包含小隊內部交接",
     "squad_handoffs_description": "小隊隊長指派工作給成員、成員向隊長回報的評論。@ 提及、AI 代理執行失敗和小隊收尾時的最終回報照常通知。",
     "mentions": "提及",
-    "mentions_description": "有人用 @ 提到你時，包括 @all 和 @squad。",
+    "mentions_description": "當有人直接 @提及你時",
     "reactions": "表情回應",
     "reactions_description": "有人對你建立的任務或你寫的評論加上表情時。",
     "updates": "優先級與截止日期",
@@ -86,6 +86,19 @@
     "inbox_notifications": "收件箱通知",
     "system": "系統",
     "system_notifications": "系統通知",
-    "chat_replies": "包含聊天回覆"
+    "chat_replies": "包含聊天回覆",
+    "broadcast_mentions": "@all 提及",
+    "unassigned": "取消指派",
+    "assignee_changed": "負責人變更",
+    "issue_subscribed": "訂閱任務",
+    "children_done": "子任務完成",
+    "blockers_done": "阻塞任務完成",
+    "quick_create_done": "快速建立完成",
+    "quick_create_failed": "快速建立失敗",
+    "quick_create_unconfirmed": "快速建立待確認",
+    "autopilot_paused": "自動化暫停",
+    "actionable_only": "僅限需要我處理的通知",
+    "actionable_only_description": "僅接收直接提及、指派給你本人的任務及下方列出的一律傳送通知。既有通知保留。",
+    "always_on": "應用程式核准、連線請求、配額提醒和私人專案存取通知一律傳送。"
   }
 }

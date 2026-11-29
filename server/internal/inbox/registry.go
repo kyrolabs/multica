@@ -34,8 +34,8 @@ const (
 // must not silence someone asking for you by name.
 var typeGroups = map[string]string{
 	"issue_assigned":     GroupAssignments,
-	"unassigned":         GroupAssignments,
-	"assignee_changed":   GroupAssignments,
+	"unassigned":         "unassigned",
+	"assignee_changed":   "assignee_changed",
 	"status_changed":     GroupStatusChanges,
 	"new_comment":        GroupComments,
 	"mentioned":          GroupMentions,
@@ -49,17 +49,17 @@ var typeGroups = map[string]string{
 	"app_action_result":  GroupAgentActivity,
 	"issue_created":      GroupNewIssues,
 
-	"issue_subscribed":         "",
-	"quick_create_done":        "",
-	"quick_create_failed":      "",
-	"quick_create_unconfirmed": "",
-	"autopilot_paused":         "",
+	"issue_subscribed":         "issue_subscribed",
+	"quick_create_done":        "quick_create_done",
+	"quick_create_failed":      "quick_create_failed",
+	"quick_create_unconfirmed": "quick_create_unconfirmed",
+	"autopilot_paused":         "autopilot_paused",
 	"autopilot_quota_exceeded": "",
 	// The workspace used its monthly app calls (MUL-10047); owners and admins.
 	"app_tool_calls_quota_exceeded": "",
-	"children_done":                 "",
-	"blockers_done":                 "",
-	"project_owner_joined":          "",
+	"children_done":                 "children_done",
+	"blockers_done":                 "blockers_done",
+	"project_owner_joined":          "", // Private-project access notice; cannot be silenced.
 	// The agent is stopped until the person answers these.
 	"app_action_requested":  "",
 	"app_action_reminder":   "",
@@ -162,11 +162,7 @@ func Muted(prefs map[string]string, notifType string) bool {
 	if group == "" {
 		return false
 	}
-	value, ok := prefs[group]
-	if !ok {
-		return mutedByDefault[group]
-	}
-	return value == "muted"
+	return preferenceValue(prefs, group) == "muted"
 }
 
 // WithDefaults returns prefs with every group that is muted by default
@@ -213,4 +209,27 @@ func LoadPreferences(ctx context.Context, queries *db.Queries, workspaceID pgtyp
 		result[util.UUIDToString(row.UserID)] = prefs
 	}
 	return result
+}
+
+// preferenceValue preserves existing group choices when a split key is absent.
+func preferenceValue(prefs map[string]string, key string) string {
+	if value, ok := prefs[key]; ok {
+		return value
+	}
+	var parent string
+	switch key {
+	case "broadcast_mentions":
+		parent = GroupMentions
+	case "unassigned", "assignee_changed":
+		parent = GroupAssignments
+	}
+	if parent != "" {
+		if value, ok := prefs[parent]; ok {
+			return value
+		}
+	}
+	if mutedByDefault[key] {
+		return "muted"
+	}
+	return "all"
 }
