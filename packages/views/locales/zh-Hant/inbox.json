@@ -56,6 +56,8 @@
     "snoozed_title": "已延後",
     "needs_you_title": "待你處理",
     "updates_title": "動態",
+    "updates_empty": "沒有動態",
+    "updates_empty_requests_other": "還有 {{count}} 則請求等待你回答",
     "archived_empty": "暫無已歸檔通知",
     "unarchive_tooltip": "取消歸檔",
     "actions_aria": "通知操作",

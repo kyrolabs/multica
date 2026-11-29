@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAppearanceStore } from "@multica/core/appearance";
-import { inboxKeys, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { inboxKeys, inboxUnreadSummaryOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { useInboxSelectionStore, type InboxTab } from "@multica/core/inbox/selection-store";
 import type { SnoozedInboxIssue } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
@@ -54,8 +54,10 @@ function renderEmpty({
   inboxZeroRises = false,
   isCompact = false,
   snoozed = [],
+  openRequests = 0,
   onClearFiltersAndContinue = vi.fn(),
 }: {
+  openRequests?: number;
   tab?: InboxTab;
   visibleCount?: number;
   totalActiveCount?: number;
@@ -76,6 +78,7 @@ function renderEmpty({
   };
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(snoozedInboxOptions("ws").queryKey, snoozed);
+  qc.setQueryData(inboxUnreadSummaryOptions().queryKey, [{ workspace_id: "ws", count: openRequests }]);
   const view = renderWithI18n(
     <QueryClientProvider client={qc}>
       <NavigationProvider value={nav}>
@@ -108,6 +111,14 @@ afterEach(() => {
 });
 
 describe("InboxEmptyState", () => {
+  it("says Updates is empty, not that the Inbox is cleared, and points to the requests still waiting", () => {
+    const { nav } = renderEmpty({ tab: "updates", openRequests: 1 });
+    expect(screen.getByText("No updates")).toBeInTheDocument();
+    expect(screen.queryByText("Inbox cleared")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "1 request still needs your answer" }));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox");
+  });
+
   it("shows minimal Inbox Zero with snoozed summary and no redundant navigation controls", () => {
     const until = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
     const { nav } = renderEmpty({

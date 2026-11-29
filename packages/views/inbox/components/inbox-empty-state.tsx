@@ -8,6 +8,7 @@ import { cn } from "@multica/ui/lib/utils";
 import {
   AlarmClock,
   Archive,
+  Bell,
   Check,
   Filter,
   Inbox,
@@ -20,7 +21,7 @@ import {
   undoUnsubscribeArchiveInbox,
   useUnsnoozeInbox,
 } from "@multica/core/inbox/mutations";
-import { inboxKeys } from "@multica/core/inbox/queries";
+import { inboxKeys, useInboxUnreadCount } from "@multica/core/inbox/queries";
 import {
   useInboxSelectionStore,
   type InboxTab,
@@ -79,8 +80,11 @@ export function InboxEmptyState({
   const clearLastCleared = useInboxSelectionStore((s) => s.clearLastCleared);
 
   const isLive = tab === "inbox";
-  const isFilteredEmpty = isLive && hasActiveFilters && visibleCount === 0 && totalActiveCount > 0;
+  const isFilteredEmpty =
+    (isLive || tab === "updates") && hasActiveFilters && visibleCount === 0 && totalActiveCount > 0;
   const isInboxZero = isLive && visibleCount === 0 && !isFilteredEmpty;
+  // Updates empty is not Inbox Zero while requests still wait on "Needs you".
+  const openRequests = useInboxUnreadCount(wsId);
 
   const { rows: activeSnoozed } = useSnoozedInboxRows(wsId, isInboxZero);
 
@@ -222,6 +226,21 @@ export function InboxEmptyState({
             )}
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // Updates empty stays quiet, and points to the requests still waiting.
+  if (tab === "updates") {
+    return (
+      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 text-center text-muted-foreground">
+        <Bell className="mb-3 h-10 w-10 text-faint-foreground" />
+        <p className="relative text-body">{t(($) => $.list.updates_empty)}</p>
+        {openRequests > 0 && (
+          <Button variant="link" size="sm" className="mt-1" onClick={() => push?.(inboxTabHref(paths, "inbox"))}>
+            {t(($) => $.list.updates_empty_requests, { count: openRequests })}
+          </Button>
+        )}
       </div>
     );
   }
