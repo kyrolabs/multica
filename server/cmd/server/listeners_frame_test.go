@@ -32,6 +32,17 @@ func TestRegisterListeners_FrameContainsActorType(t *testing.T) {
 			userID:    "user-1",
 		},
 		{
+			name: "inbox request change is recipient-only",
+			event: events.Event{
+				Type:        protocol.EventInboxRequestChanged,
+				WorkspaceID: "ws-1",
+				ActorType:   "system",
+				Payload:     map[string]any{"item_id": "inbox-1", "recipient_id": "user-1"},
+			},
+			checkUser: true,
+			userID:    "user-1",
+		},
+		{
 			name: "workspace broadcast carries actor_type",
 			event: events.Event{
 				Type:        protocol.EventIssueCreated,
