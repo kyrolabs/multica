@@ -544,8 +544,9 @@ func (h *Handler) UnarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	count := changedCount(prev.Archived)
-	// Restore all sibling inbox items for the same issue (issue-level restore).
-	if item.IssueID.Valid {
+	// Restore all sibling inbox items for the same issue (issue-level restore),
+	// unless the row is one of its own (an answered request).
+	if item.IssueID.Valid && !inbox.OwnRow(prev) {
 		siblings, _ := h.Queries.UnarchiveInboxByIssue(r.Context(), db.UnarchiveInboxByIssueParams{
 			WorkspaceID:   item.WorkspaceID,
 			RecipientType: item.RecipientType,

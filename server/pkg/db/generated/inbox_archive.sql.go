@@ -13,7 +13,7 @@ import (
 
 const archivedInboxFacets = `-- name: ArchivedInboxFacets :many
 WITH base AS MATERIALIZED (
-    SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read,
+    SELECT i.id, i.issue_id, CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id, i.created_at, i.read,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
                WHEN i.type IN ('new_comment', 'reaction_added') THEN 'comment'
@@ -36,12 +36,16 @@ WITH base AS MATERIALIZED (
       AND ($3::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
+      -- An open or answered request is a group of its own (inbox.OwnRow):
+      -- the issue's active rows do not hide it, nor does it hide them.
+      AND (i.issue_id IS NULL OR i.request_state IN ('open', 'answered') OR NOT EXISTS (
           SELECT 1 FROM inbox_item active
           WHERE active.workspace_id = i.workspace_id
             AND active.recipient_type = i.recipient_type
             AND active.recipient_id = i.recipient_id
             AND active.issue_id = i.issue_id AND active.archived = false
+            AND active.request_state IS DISTINCT FROM 'open'
+            AND active.request_state IS DISTINCT FROM 'answered'
       ))
 ), notification_match AS MATERIALIZED (
     SELECT base.id, base.issue_id, base.group_id, base.created_at, base.read, base.type_group, base.actor,
@@ -208,7 +212,7 @@ func (q *Queries) ArchivedInboxFacets(ctx context.Context, arg ArchivedInboxFace
 const listArchivedInboxPage = `-- name: ListArchivedInboxPage :many
 
 WITH base AS MATERIALIZED (
-    SELECT i.id, i.issue_id, COALESCE(i.issue_id, i.id) AS group_id, i.created_at, i.read, i.type,
+    SELECT i.id, i.issue_id, CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id, i.created_at, i.read, i.type,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
                WHEN i.type IN ('new_comment', 'reaction_added') THEN 'comment'
@@ -231,14 +235,17 @@ WITH base AS MATERIALIZED (
       AND ($3::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
-      AND ($4::uuid IS NULL OR i.issue_id = $4::uuid
-           OR (i.issue_id IS NULL AND i.id = $4::uuid))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
+      AND ($4::uuid IS NULL OR CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END = $4::uuid)
+      -- An open or answered request is a group of its own (inbox.OwnRow):
+      -- the issue's active rows do not hide it, nor does it hide them.
+      AND (i.issue_id IS NULL OR i.request_state IN ('open', 'answered') OR NOT EXISTS (
           SELECT 1 FROM inbox_item active
           WHERE active.workspace_id = i.workspace_id
             AND active.recipient_type = i.recipient_type
             AND active.recipient_id = i.recipient_id
             AND active.issue_id = i.issue_id AND active.archived = false
+            AND active.request_state IS DISTINCT FROM 'open'
+            AND active.request_state IS DISTINCT FROM 'answered'
       ))
 ), newest AS (
     SELECT DISTINCT ON (group_id) base.id, base.issue_id, base.group_id, base.created_at, base.read, base.type, base.type_group, base.actor
@@ -313,6 +320,7 @@ LEFT JOIN LATERAL (
     WHERE i.issue_id IS NOT NULL AND a.issue_id = i.issue_id
       AND a.workspace_id = i.workspace_id AND a.recipient_type = i.recipient_type
       AND a.recipient_id = i.recipient_id AND a.archived = true
+      AND a.request_state IS DISTINCT FROM 'open' AND a.request_state IS DISTINCT FROM 'answered' 
       AND NULLIF(a.details->>'comment_id', '') IS NOT NULL
     ORDER BY a.created_at DESC, a.id DESC LIMIT 1
 ) anchor ON true

@@ -58,7 +58,7 @@ LIMIT sqlc.arg('row_limit');
 -- the final selected ids, not copied for every archived notification scanned.
 WITH eligible_archived AS MATERIALIZED (
     SELECT i.id,
-           COALESCE(i.issue_id, i.id) AS group_id,
+           CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id,
            i.created_at,
            i.details
     FROM inbox_item i
@@ -72,7 +72,8 @@ WITH eligible_archived AS MATERIALIZED (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      AND (i.issue_id IS NULL OR NOT EXISTS (
+      -- An open or answered request is a group of its own (inbox.OwnRow).
+      AND (i.issue_id IS NULL OR i.request_state IN ('open', 'answered') OR NOT EXISTS (
           SELECT 1
           FROM inbox_item active
           WHERE active.workspace_id = i.workspace_id
@@ -80,6 +81,8 @@ WITH eligible_archived AS MATERIALIZED (
             AND active.recipient_id = i.recipient_id
             AND active.issue_id = i.issue_id
             AND active.archived = false
+            AND active.request_state IS DISTINCT FROM 'open'
+            AND active.request_state IS DISTINCT FROM 'answered'
       ))
 ), newest_groups AS (
     SELECT DISTINCT ON (group_id)
@@ -272,9 +275,11 @@ RETURNING *;
 -- name: UnarchiveInboxByIssue :execrows
 -- Issue-level restore, mirroring ArchiveInboxByIssue: archiving one item
 -- archives every sibling for the same issue, so unarchiving must bring the
--- whole group back. Leaves `read` untouched for the same reason as above.
+-- whole group back. An answered request is a row of its own, archived and
+-- restored alone. Leaves `read` untouched for the same reason as above.
 UPDATE inbox_item SET archived = false
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true;
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true
+  AND request_state IS DISTINCT FROM 'answered';
 
 -- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL

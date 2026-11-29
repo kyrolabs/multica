@@ -202,15 +202,17 @@ export function useUnarchiveInbox() {
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey: inboxKeys.archived(wsId) });
       // Resolve the group once across every page and deep-link cache.
+      // A row of its own (an answered request) is restored alone.
       let issueId: string | null | undefined;
       for (const [, data] of qc.getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) })) {
         if (data) mapArchivedInboxCache(data, (items) => {
-          issueId ??= items.find((item) => item.id === id)?.issue_id;
+          const target = items.find((item) => item.id === id);
+          if (target) issueId ??= ownsInboxRow(target) ? null : target.issue_id;
           return items;
         });
       }
       const prev = patchArchivedInboxCaches(qc, wsId, (items) => items.map((item) =>
-        item.id === id || (issueId && item.issue_id === issueId) ? { ...item, archived: false } : item));
+        item.id === id || (issueId && item.issue_id === issueId && !ownsInboxRow(item)) ? { ...item, archived: false } : item));
       return { prev };
     },
     onError: (_err, _id, ctx) => {
