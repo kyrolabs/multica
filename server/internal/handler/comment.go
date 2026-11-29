@@ -1452,6 +1452,10 @@ type CreateCommentRequest struct {
 	// Steer adds the comment to the current running turn of every recipient
 	// that has no turn in SteerTaskIDs, with the same fallback.
 	Steer bool `json:"steer"`
+	// InboxRequestID, set by the reply box of an open mention request's card,
+	// records this comment as that request's answer in the same transaction
+	// that writes it, so a reply is never posted without its answer.
+	InboxRequestID *string `json:"inbox_request_id"`
 }
 
 type CommentTriggerPreviewRequest struct {
@@ -1859,6 +1863,14 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if h.replayIdempotentComment(w, r, idem) {
 		return
 	}
+	var inboxRequest *db.InboxItem
+	if req.InboxRequestID != nil {
+		item, ok := h.inboxRequestForReply(w, r, issue, parentID, authorType, authorID, *req.InboxRequestID)
+		if !ok {
+			return
+		}
+		inboxRequest = &item
+	}
 
 	createParams := db.CreateCommentParams{
 		ID:           dbid.NewV7(),
@@ -1915,6 +1927,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			created, err = qtx.CreateComment(r.Context(), createParams)
 		}
 		if err == nil {
+			err = answerInboxRequestWith(r.Context(), qtx, inboxRequest, req.Content)
+		}
+		if err == nil {
 			var missing pgtype.UUID
 			missing, err = lockCommentAttachments(r.Context(), qtx, issue.WorkspaceID, issue.ID, attachmentIDs, unboundIDs)
 			if err == nil && missing.Valid {
@@ -1940,7 +1955,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return q.CreateComment(r.Context(), createParams)
+			created, err := q.CreateComment(r.Context(), createParams)
+			if err == nil {
+				err = answerInboxRequestWith(r.Context(), q, inboxRequest, req.Content)
+			}
+			return created, err
 		})
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
@@ -1968,6 +1987,12 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	resp := commentToResponse(comment, nil, groupedAtt[uuidToString(comment.ID)])
 	resp.IssueRevision = created.IssueRevision
 	slog.Info("comment created", append(logger.RequestAttrs(r), "comment_id", uuidToString(comment.ID), "issue_id", issueID)...)
+	if inboxRequest != nil {
+		h.publish(protocol.EventInboxRequestChanged, uuidToString(issue.WorkspaceID), "member", authorID, map[string]any{
+			"recipient_id": authorID,
+			"item_id":      uuidToString(inboxRequest.ID),
+		})
+	}
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, map[string]any{
 		"comment":             resp,
 		"issue_title":         issue.Title,

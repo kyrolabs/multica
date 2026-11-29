@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
-import { inboxListOptions } from "@multica/core/inbox/queries";
+import { inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
 import { isOpenRequest } from "@multica/core/inbox/requests";
-import { useAnswerInboxRequest, useCloseInboxRequest } from "@multica/core/inbox/mutations";
+import { useCloseInboxRequest } from "@multica/core/inbox/mutations";
 import { useCreateComment } from "@multica/core/issues/mutations";
 import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import type { InboxItem } from "@multica/core/types";
@@ -34,7 +34,8 @@ export function InboxRequestCards({ wsId, item }: { wsId: string; item: InboxIte
   if (!current.issue_id || current.archived || !isOpenRequest(current)) return null;
   return (
     <div className="mb-6">
-      <InboxRequestCard item={current} issueId={current.issue_id} />
+      {/* Keyed by request: a draft typed for one question never goes to another. */}
+      <InboxRequestCard key={current.id} item={current} issueId={current.issue_id} />
     </div>
   );
 }
@@ -50,7 +51,7 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   const createComment = useCreateComment(issueId);
   const closeRequest = useCloseInboxRequest();
   const { snooze } = useInboxSnooze();
-  const answerRequest = useAnswerInboxRequest();
+  const qc = useQueryClient();
   const isMention = item.type === "mentioned";
   // A mention in a comment is answered in its thread; one in the issue
   // description has none, so its reply is a comment on the issue.
@@ -59,18 +60,23 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
     item.actor_type && item.actor_type !== "system" && item.actor_id ? getActorName(item.actor_type, item.actor_id) : null;
   const question = useRequestQuestion(item, issueId) || t(($) => $.request.assigned);
   const replyLabel = threadId ? t(($) => $.request.reply_placeholder) : t(($) => $.request.reply_issue_placeholder);
-  const busy = createComment.isPending || closeRequest.isPending || answerRequest.isPending;
+  const busy = createComment.isPending || closeRequest.isPending;
 
+  // One key per draft, so retrying a send that may have reached the server
+  // returns the comment already written instead of posting it twice.
+  const attempt = useRef<{ content: string; key: string } | null>(null);
   const send = () => {
     const content = reply.trim();
     if (!content || busy) return;
+    if (attempt.current?.content !== content) attempt.current = { content, key: crypto.randomUUID() };
     // A normal comment, so the reply reaches the thread and its agents like
-    // any other; then it is tied to this request as its answer.
+    // any other; the server records it as this request's answer with it.
     createComment
-      .mutateAsync({ content, parentId: threadId })
-      .then((comment) => {
+      .mutateAsync({ content, parentId: threadId, inboxRequestId: item.id, idempotencyKey: attempt.current.key })
+      .then(() => {
+        attempt.current = null;
         setReply("");
-        return answerRequest.mutateAsync({ id: item.id, commentId: comment.id });
+        void qc.invalidateQueries({ queryKey: inboxKeys.list(item.workspace_id) });
       })
       .catch((err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.reply_failed)),

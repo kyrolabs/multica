@@ -23,7 +23,6 @@ vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 const api = {
   createComment: vi.fn(async () => ({ id: "reply-1", author_type: "member", author_id: "me", content: "Approve", created_at: "", updated_at: "" })),
   closeInboxRequest: vi.fn(async (id: string) => ({ id })),
-  answerInboxRequest: vi.fn(async (id: string) => ({ id })),
   listInbox: vi.fn(async () => []),
   getInboxUnreadSummary: vi.fn(async () => []),
 };
@@ -39,20 +38,24 @@ function item(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
-function renderCards(items: InboxItem[], selected: InboxItem = items[0]!, timeline: TimelineEntry[] = []) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  qc.setQueryData(inboxListOptions("ws").queryKey, items);
-  qc.setQueryData(issueTimelineOptions("issue-1").queryKey, timeline);
-  qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, { id: "issue-1", description: DESCRIPTION } as unknown as Issue);
-  return render(
+function cardsTree(selected: InboxItem, qc: QueryClient) {
+  return (
     <I18nProvider locale="en" resources={getTestResources()}>
       <QueryClientProvider client={qc}>
         <WorkspaceSlugProvider slug="acme">
           <InboxRequestCards wsId="ws" item={selected} />
         </WorkspaceSlugProvider>
       </QueryClientProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+}
+
+function renderCards(items: InboxItem[], selected: InboxItem = items[0]!, timeline: TimelineEntry[] = []) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  qc.setQueryData(inboxListOptions("ws").queryKey, items);
+  qc.setQueryData(issueTimelineOptions("issue-1").queryKey, timeline);
+  qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, { id: "issue-1", description: DESCRIPTION } as unknown as Issue);
+  return { ...render(cardsTree(selected, qc)), qc };
 }
 
 beforeEach(() => setApiInstance(api as unknown as ApiClient));
@@ -84,23 +87,47 @@ describe("InboxRequestCards", () => {
     expect(screen.queryByText(/Background/)).toBeNull();
   });
 
-  it("posts the reply in the question's thread", async () => {
+  it("posts the reply in the question's thread, carrying its request", async () => {
     renderCards([item({})]);
     fireEvent.change(screen.getByLabelText("Reply in the thread"), { target: { value: "Approve" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(api.createComment).toHaveBeenCalled());
-    const [issueId, content, , parentId] = api.createComment.mock.calls[0] as unknown as [string, string, unknown, string];
-    expect([issueId, content, parentId]).toEqual(["issue-1", "Approve", "question-1"]);
-    await waitFor(() => expect(api.answerInboxRequest).toHaveBeenCalledWith("req-1", "reply-1"));
+    const call = api.createComment.mock.calls[0] as unknown as unknown[];
+    const options = call[7] as { inboxRequestId: string; idempotencyKey: string };
+    expect([call[0], call[1], call[3], options.inboxRequestId]).toEqual(["issue-1", "Approve", "question-1", "req-1"]);
+    expect(options.idempotencyKey).toBeTruthy();
   });
 
-  it("replies to a mention in the description on the issue, and ties the reply to the request", async () => {
+  it("retries a failed send with the same key, so the reply posts once", async () => {
+    api.createComment.mockRejectedValueOnce(new Error("offline"));
+    renderCards([item({})]);
+    fireEvent.change(screen.getByLabelText("Reply in the thread"), { target: { value: "Approve" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(api.createComment).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(api.createComment).toHaveBeenCalledTimes(2));
+    const keys = api.createComment.mock.calls.map((c) => ((c as unknown as unknown[])[7] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it("keeps a draft to its own request when another request on the issue is selected", () => {
+    const a = item({});
+    const b = item({ id: "req-2", body: "the other question", details: { comment_id: "question-2", mention_via: "member" } });
+    const view = renderCards([a, b], a);
+    fireEvent.change(screen.getByLabelText("Reply in the thread"), { target: { value: "for A only" } });
+    view.rerender(cardsTree(b, view.qc));
+    expect(screen.getByLabelText("Reply in the thread")).toHaveValue("");
+  });
+
+  it("replies to a mention in the description on the issue, carrying its request", async () => {
     renderCards([item({ details: { mention_via: "member" } })]);
     fireEvent.change(screen.getByLabelText("Reply on the issue"), { target: { value: "Yes" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(api.answerInboxRequest).toHaveBeenCalledWith("req-1", "reply-1"));
-    const [, , , parentId] = api.createComment.mock.calls[0] as unknown as [string, string, unknown, string | undefined];
-    expect(parentId).toBeUndefined();
+    await waitFor(() => expect(api.createComment).toHaveBeenCalled());
+    const call = api.createComment.mock.calls[0] as unknown as unknown[];
+    expect(call[3]).toBeUndefined();
+    expect((call[7] as { inboxRequestId: string }).inboxRequestId).toBe("req-1");
   });
 
   it("closes the request without an answer", async () => {

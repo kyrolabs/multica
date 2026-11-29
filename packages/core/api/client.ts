@@ -2145,9 +2145,16 @@ export class ApiClient {
     attachmentIds?: string[],
     suppressAgentIds?: string[],
     steerTaskIds?: string[],
+    options: {
+      /** An open mention request this comment answers, recorded with the comment. */
+      inboxRequestId?: string;
+      /** Makes a retry of the same post return the comment already written. */
+      idempotencyKey?: string;
+    } = {},
   ): Promise<Comment> {
     return this.fetch(`/api/issues/${issueId}/comments`, {
       method: "POST",
+      ...(options.idempotencyKey ? { headers: { "Idempotency-Key": options.idempotencyKey } } : {}),
       body: JSON.stringify({
         content,
         type: type ?? "comment",
@@ -2155,6 +2162,7 @@ export class ApiClient {
         ...(attachmentIds?.length ? { attachment_ids: attachmentIds } : {}),
         ...(suppressAgentIds?.length ? { suppress_agent_ids: suppressAgentIds } : {}),
         ...(steerTaskIds?.length ? { steer_task_ids: steerTaskIds } : {}),
+        ...(options.inboxRequestId ? { inbox_request_id: options.inboxRequestId } : {}),
       }),
     });
   }
@@ -3714,11 +3722,6 @@ export class ApiClient {
       endpoint: `POST ${path}`,
     });
     return { count: parsed.count, kept: parsed.kept ?? null };
-  }
-
-  /** Records the viewer's reply, posted from an open mention request's card, as its answer. */
-  async answerInboxRequest(id: string, commentId: string): Promise<InboxItem> {
-    return this.fetch(`/api/inbox/${id}/answer`, { method: "POST", body: JSON.stringify({ comment_id: commentId }) });
   }
 
   /** "Close without answer" on one of the viewer's open requests. */

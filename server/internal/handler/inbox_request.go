@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -97,49 +98,55 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
 }
 
-// AnswerInboxRequest records the reply posted from an open mention request's
-// card as its answer. The card posts the reply as a normal comment first, so
-// the reply reaches the thread and its agents like any other; this ties it to
-// the request. A mention in the issue description is answered only this way.
-func (h *Handler) AnswerInboxRequest(w http.ResponseWriter, r *http.Request) {
-	prev, ok := h.loadInboxItemForUser(w, r, chi.URLParam(r, "id"))
+// inboxRequestForReply checks that a comment about to be posted may answer the
+// caller's open mention request: the request is the author's own, on this
+// issue, and a mention made in a comment is answered in that comment's
+// thread. A mention in the issue description has no thread.
+func (h *Handler) inboxRequestForReply(w http.ResponseWriter, r *http.Request, issue db.Issue, parentID pgtype.UUID, authorType, authorID, requestID string) (db.InboxItem, bool) {
+	id, ok := parseUUIDOrBadRequest(w, requestID, "inbox_request_id")
 	if !ok {
-		return
+		return db.InboxItem{}, false
 	}
-	var req struct {
-		CommentID string `json:"comment_id"`
+	item, err := h.Queries.GetInboxItemInWorkspace(r.Context(), db.GetInboxItemInWorkspaceParams{ID: id, WorkspaceID: issue.WorkspaceID})
+	if err != nil || authorType != "member" || item.RecipientType != "member" || uuidToString(item.RecipientID) != authorID ||
+		item.IssueID != issue.ID || item.Type != "mentioned" {
+		writeError(w, http.StatusBadRequest, "inbox_request_id is not your mention on this issue")
+		return db.InboxItem{}, false
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
+	if !inbox.IsOpenRequest(item) {
+		writeError(w, http.StatusConflict, "the request is no longer open")
+		return db.InboxItem{}, false
 	}
-	commentID, ok := parseUUIDOrBadRequest(w, req.CommentID, "comment_id")
-	if !ok {
-		return
+	if question, ok := h.requestComment(r, h.Queries, item); ok {
+		if !parentID.Valid || !h.sameThread(r, issue.WorkspaceID, parentID, question.ID) {
+			writeError(w, http.StatusBadRequest, "a reply to this request goes in its thread")
+			return db.InboxItem{}, false
+		}
 	}
-	userID := requestUserID(r)
-	comment, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: commentID, WorkspaceID: prev.WorkspaceID})
-	if err != nil || comment.IssueID != prev.IssueID || comment.AuthorType != "member" || uuidToString(comment.AuthorID) != userID {
-		writeError(w, http.StatusBadRequest, "comment_id must be your comment on the request's issue")
-		return
+	return item, true
+}
+
+// sameThread reports whether two comments sit in the same thread.
+func (h *Handler) sameThread(r *http.Request, workspaceID, a, b pgtype.UUID) bool {
+	rootA, errA := h.Queries.GetThreadRoot(r.Context(), db.GetThreadRootParams{CommentID: a, WorkspaceID: workspaceID})
+	rootB, errB := h.Queries.GetThreadRoot(r.Context(), db.GetThreadRootParams{CommentID: b, WorkspaceID: workspaceID})
+	return errA == nil && errB == nil && rootA.ID == rootB.ID
+}
+
+// answerInboxRequestWith records content as the request's answer inside the
+// comment's transaction. A request answered or closed meanwhile keeps that
+// outcome; the comment is still posted.
+func answerInboxRequestWith(ctx context.Context, q *db.Queries, item *db.InboxItem, content string) error {
+	if item == nil {
+		return nil
 	}
-	item, err := h.Queries.AnswerInboxRequest(r.Context(), db.AnswerInboxRequestParams{
-		ID: prev.ID, WorkspaceID: prev.WorkspaceID, RecipientID: parseUUID(userID), Answer: inbox.AnswerText(comment.Content),
+	_, err := q.AnswerInboxRequest(ctx, db.AnswerInboxRequestParams{
+		ID: item.ID, WorkspaceID: item.WorkspaceID, RecipientID: item.RecipientID, Answer: inbox.AnswerText(content),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Already answered by the same reply through its thread, or closed.
-		writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(prev), prev.IssueID))
-		return
+		return nil
 	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to answer request")
-		return
-	}
-	h.publish(protocol.EventInboxRequestChanged, uuidToString(item.WorkspaceID), "member", userID, map[string]any{
-		"recipient_id": userID,
-		"item_id":      uuidToString(item.ID),
-	})
-	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
+	return err
 }
 
 // openRequestCount is how many open requests a bulk archive left in the

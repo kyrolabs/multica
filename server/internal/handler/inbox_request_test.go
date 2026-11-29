@@ -265,36 +265,68 @@ func TestDeleteKeepsRequests(t *testing.T) {
 	}
 }
 
-// A mention in the description is answered by the reply posted from its card,
-// which must be the caller's own comment on the issue.
-func TestAnswerInboxRequestFromItsCard(t *testing.T) {
+// The card's reply is a comment that carries its request: the answer is
+// written with the comment, a retry with the same Idempotency-Key posts it
+// once, and a mention made in a comment is answered only in its thread.
+func TestReplyFromRequestCard(t *testing.T) {
 	f := newRequestFixture(t)
-	id := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
-	reply := dbfx.Insert(t, "comment", testutil.Cols{
-		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
-		"author_id": testUserID, "content": "Ship it", "type": "comment",
-	})
-	other := dbfx.Insert(t, "comment", testutil.Cols{
-		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "agent",
-		"author_id": uuid.NewString(), "content": "not yours", "type": "comment",
-	})
-	answer := func(commentID string) *testutil.Response {
-		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/inbox/"+id+"/answer", map[string]any{"comment_id": commentID}),
+	post := func(body map[string]any, key string) *testutil.Response {
+		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body),
 			"X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID)
-		return testutil.Call(t, inboxWorkspaceHandler(testHandler.AnswerInboxRequest), withURLParam(req, "id", id))
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		return testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID))
 	}
-	answer(other).Want(http.StatusBadRequest)
-	if got := requestState(t, id); got != "open" {
-		t.Fatalf("state = %q after someone else's comment, want open", got)
+	answer := func(id string) (string, string) {
+		var state, text *string
+		if err := testPool.QueryRow(context.Background(), `SELECT request_state, request_answer FROM inbox_item WHERE id = $1`, id).Scan(&state, &text); err != nil {
+			t.Fatal(err)
+		}
+		deref := func(p *string) string {
+			if p == nil {
+				return ""
+			}
+			return *p
+		}
+		return deref(state), deref(text)
 	}
-	answer(reply).Want(http.StatusOK)
-	var state, text string
-	if err := testPool.QueryRow(context.Background(), `SELECT request_state, request_answer FROM inbox_item WHERE id = $1`, id).Scan(&state, &text); err != nil {
-		t.Fatal(err)
-	}
-	if state != "answered" || text != "Ship it" {
-		t.Fatalf("state=%q answer=%q", state, text)
-	}
+
+	t.Run("description mention, retried", func(t *testing.T) {
+		id := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+		body := map[string]any{"content": "December 16", "inbox_request_id": id}
+		post(body, "card-"+id).Want(http.StatusCreated)
+		post(body, "card-"+id).Want(http.StatusOK) // the replay
+		if state, text := answer(id); state != "answered" || text != "December 16" {
+			t.Fatalf("state=%q answer=%q", state, text)
+		}
+		var n int
+		testPool.QueryRow(context.Background(), `SELECT count(*) FROM comment WHERE issue_id = $1 AND content = 'December 16'`, f.issueID).Scan(&n)
+		if n != 1 {
+			t.Fatalf("comments posted = %d, want 1", n)
+		}
+	})
+
+	t.Run("comment mention, outside then inside its thread", func(t *testing.T) {
+		question := dbfx.Insert(t, "comment", testutil.Cols{
+			"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
+			"author_id": testUserID, "content": "approve?", "type": "comment",
+		})
+		elsewhere := dbfx.Insert(t, "comment", testutil.Cols{
+			"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
+			"author_id": testUserID, "content": "other thread", "type": "comment",
+		})
+		id := f.row(t, "mentioned", "open", false, `{"mention_via":"member","comment_id":"`+question+`"}`)
+		post(map[string]any{"content": "Approved", "inbox_request_id": id}, "").Want(http.StatusBadRequest)
+		post(map[string]any{"content": "Approved", "inbox_request_id": id, "parent_id": elsewhere}, "").Want(http.StatusBadRequest)
+		if state, _ := answer(id); state != "open" {
+			t.Fatalf("state = %q after replies outside the thread, want open", state)
+		}
+		post(map[string]any{"content": "Approved", "inbox_request_id": id, "parent_id": question}, "").Want(http.StatusCreated)
+		if state, text := answer(id); state != "answered" || text != "Approved" {
+			t.Fatalf("state=%q answer=%q", state, text)
+		}
+	})
 }
 
 // The close note is published marked, so the answer rule skips it.
