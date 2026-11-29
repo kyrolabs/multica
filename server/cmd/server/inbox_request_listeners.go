@@ -10,7 +10,6 @@ import (
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
-	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -73,26 +72,6 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 			slog.Error("inbox: close assignment requests failed", "issue_id", issue.ID, "error", err)
 		}
 	})
-}
-
-// decisionRecipients is who the comment asks a structured decision of (none
-// for an ordinary comment). Their inbox row was written with the decision.
-func decisionRecipients(ctx context.Context, queries *db.Queries, workspaceID, commentID string) map[string]bool {
-	out := map[string]bool{}
-	if commentID == "" {
-		return out
-	}
-	ids, err := queries.ListDecisionRecipientsForComment(ctx, db.ListDecisionRecipientsForCommentParams{
-		WorkspaceID: parseUUID(workspaceID), CommentID: parseUUID(commentID),
-	})
-	if err != nil {
-		slog.Error("inbox: list decision recipients failed", "comment_id", commentID, "error", err)
-		return out
-	}
-	for _, id := range ids {
-		out[util.UUIDToString(id)] = true
-	}
-	return out
 }
 
 // paragraphBreak separates a description's paragraphs: a line break, then a

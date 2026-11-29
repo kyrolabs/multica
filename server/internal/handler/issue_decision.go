@@ -80,6 +80,24 @@ type commentWriteHook func(ctx context.Context, q *db.Queries, c db.Comment) err
 
 type commentWriteHookKey struct{}
 
+// decisionRecipientKey carries, through CreateComment, the member a
+// decision's comment asks; CreateComment puts it on the comment:created event
+// (DecisionRecipientPayloadKey).
+type decisionRecipientKey struct{}
+
+// DecisionRecipientPayloadKey on a comment:created event names the member the
+// comment asks a decision of. The ask already delivered their request with
+// the comment, so the mention fanout skips them without a lookup that could
+// fail and deliver it twice.
+const DecisionRecipientPayloadKey = "decision_recipient_id"
+
+// decisionRecipientOf is the member the comment being written asks a
+// decision of, or "".
+func decisionRecipientOf(r *http.Request) string {
+	id, _ := r.Context().Value(decisionRecipientKey{}).(string)
+	return id
+}
+
 // afterCommentWrite is CreateComment's in-transaction step after the comment
 // row: the inbox request answer, the caller's hook, if any, then the
 // structured decision the reply answers. Every write that settles a decision
@@ -234,7 +252,7 @@ func (c *capturedResponse) passThrough(w http.ResponseWriter) {
 // Idempotency-Key replay behave as for any comment, with hook inside its
 // transaction. It returns the comment id on success; otherwise it has written
 // CreateComment's response and returns false.
-func (h *Handler) postDecisionComment(w http.ResponseWriter, r *http.Request, req CreateCommentRequest, hook commentWriteHook) (string, bool) {
+func (h *Handler) postDecisionComment(w http.ResponseWriter, r *http.Request, req CreateCommentRequest, hook commentWriteHook, recipientID ...string) (string, bool) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to encode comment")
@@ -245,7 +263,11 @@ func (h *Handler) postDecisionComment(w http.ResponseWriter, r *http.Request, re
 		hookErr = hook(ctx, q, c)
 		return hookErr
 	})
-	inner := r.Clone(context.WithValue(r.Context(), commentWriteHookKey{}, recorded))
+	ctx := context.WithValue(r.Context(), commentWriteHookKey{}, recorded)
+	if len(recipientID) > 0 {
+		ctx = context.WithValue(ctx, decisionRecipientKey{}, recipientID[0])
+	}
+	inner := r.Clone(ctx)
 	inner.Body = io.NopCloser(bytes.NewReader(body))
 	inner.ContentLength = int64(len(body))
 	rec := &capturedResponse{header: http.Header{}, status: http.StatusOK}
@@ -410,7 +432,7 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 		// The recipient's request is written here, with the decision, so an ask
 		// that succeeds always leaves one open row: a muted mention does not
 		// drop it, and a recipient who cannot see the issue fails the ask. The
-		// mention fanout skips them (ListDecisionRecipientsForComment).
+		// mention fanout skips them (DecisionRecipientPayloadKey).
 		details, _ := json.Marshal(map[string]string{"comment_id": uuidToString(c.ID), "mention_via": inbox.MentionViaMember})
 		_, inserted, err := inbox.Deliver(ctx, q, &announce, inbox.Notification{
 			Params: db.CreateInboxItemParams{
@@ -431,7 +453,7 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}
-	commentID, ok := h.postDecisionComment(w, r, CreateCommentRequest{Content: content, ParentID: req.ParentID}, hook)
+	commentID, ok := h.postDecisionComment(w, r, CreateCommentRequest{Content: content, ParentID: req.ParentID}, hook, uuidToString(recipientID))
 	if !ok {
 		return
 	}

@@ -64,7 +64,15 @@ func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, 
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	// The decision before its request: the lock order every path keeps.
+	// Issue, then decision, then request: the order a reply takes (CreateComment
+	// updates the issue first), so a reply and a close in two tabs queue
+	// instead of deadlocking.
+	if prev.IssueID.Valid {
+		if _, err := qtx.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{ID: prev.IssueID, WorkspaceID: prev.WorkspaceID}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to close request")
+			return db.InboxItem{}, false
+		}
+	}
 	if err := lockDecisionOfRequest(r.Context(), qtx, prev); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to close request")
 		return db.InboxItem{}, false

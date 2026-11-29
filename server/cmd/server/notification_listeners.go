@@ -1184,17 +1184,14 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		mentions := parseMentions(commentContent)
 		mentioned := map[string]bool{}
 		// A decision's ask wrote its recipient's row with the comment.
-		decided := decisionRecipients(ctx, queries, e.WorkspaceID, commentID)
+		decided, _ := payload[handler.DecisionRecipientPayloadKey].(string)
 		if len(mentions) > 0 {
-			skip := map[string]bool{e.ActorID: true}
-			for id := range decided {
-				skip[id] = true
-			}
+			skip := map[string]bool{e.ActorID: true, decided: decided != ""}
 			mentioned = notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
 				issueTitle, commentContent, skip, commentDetails, nil)
 		}
-		for id := range decided {
-			mentioned[id] = true
+		if decided != "" {
+			mentioned[decided] = true
 		}
 
 		newCommentDetails := commentDetails

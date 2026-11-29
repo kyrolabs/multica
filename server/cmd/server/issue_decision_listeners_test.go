@@ -68,11 +68,13 @@ func TestIssueDecision_MentionFanoutSkipsTheRecipient(t *testing.T) {
 		VALUES ($1, $2, 'member', $3, $4, 'comment') RETURNING id`, issueID, testWorkspaceID, testUserID, content).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	insertDecision(t, issueID, id, "member", testUserID, stephane)
+	// No decision row is needed: the event names the recipient, so the fanout
+	// skips them without reading the database (a failed read can no longer
+	// deliver a second request).
 	bus.Publish(events.Event{
 		Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: testUserID,
 		Payload: map[string]any{"comment": handler.CommentResponse{ID: id, IssueID: issueID, AuthorType: "member", AuthorID: testUserID, Content: content, Type: "comment"},
-			"issue_title": "request test", "issue_status": "todo"},
+			"issue_title": "request test", "issue_status": "todo", handler.DecisionRecipientPayloadKey: stephane},
 	})
 	var rows int
 	testPool.QueryRow(context.Background(), `SELECT count(*) FROM inbox_item WHERE issue_id = $1 AND recipient_id = $2`, issueID, stephane).Scan(&rows)

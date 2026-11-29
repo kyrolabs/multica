@@ -2012,6 +2012,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 		"issue_revision":      created.IssueRevision,
+		// KYRO-86: "" on every comment but a decision's question.
+		DecisionRecipientPayloadKey: decisionRecipientOf(r),
 	})
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits

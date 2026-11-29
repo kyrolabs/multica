@@ -437,38 +437,6 @@ func (q *Queries) GetOpenInboxRequestForComment(ctx context.Context, arg GetOpen
 	return i, err
 }
 
-const listDecisionRecipientsForComment = `-- name: ListDecisionRecipientsForComment :many
-SELECT recipient_id FROM issue_decision
-WHERE workspace_id = $1 AND comment_id = $2
-`
-
-type ListDecisionRecipientsForCommentParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
-}
-
-// Who a comment asks a decision of: the ask wrote their inbox row in the
-// comment's transaction, so the mention fanout skips them.
-func (q *Queries) ListDecisionRecipientsForComment(ctx context.Context, arg ListDecisionRecipientsForCommentParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listDecisionRecipientsForComment, arg.WorkspaceID, arg.CommentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var recipient_id pgtype.UUID
-		if err := rows.Scan(&recipient_id); err != nil {
-			return nil, err
-		}
-		items = append(items, recipient_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listIssueDecisions = `-- name: ListIssueDecisions :many
 SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at FROM issue_decision
 WHERE workspace_id = $1 AND issue_id = $2

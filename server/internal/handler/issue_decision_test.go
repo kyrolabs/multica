@@ -4,11 +4,14 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // decisionFixture: asker (a second member) asks the test user on an issue.
@@ -90,8 +93,29 @@ func decisionState(t *testing.T, id string) (state string, option *int) {
 
 func TestAskIssueDecisionPostsTheQuestionAndRecordsIt(t *testing.T) {
 	f := newDecisionFixture(t)
+	// The question's comment:created event names the recipient, so the
+	// mention fanout skips them without a lookup of its own.
+	var mu sync.Mutex
+	announced := map[string]string{}
+	testHandler.Bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		c, ok := payload["comment"].(CommentResponse)
+		if !ok || c.IssueID != f.issueID {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		announced[c.ID], _ = payload[DecisionRecipientPayloadKey].(string)
+	})
 	resp, d := f.ask(t, map[string]any{"question": "Ship the text?", "options": []string{"Ship it", "Rewrite"}, "pick": 1})
 	resp.Want(http.StatusCreated)
+	var plain CommentResponse
+	f.reply(t, f.askerID, map[string]any{"content": "an ordinary comment"}).Want(http.StatusCreated).JSON(&plain)
+	mu.Lock()
+	if announced[d.CommentID] != testUserID || announced[plain.ID] != "" {
+		t.Fatalf("decision recipient on events: question=%q ordinary=%q", announced[d.CommentID], announced[plain.ID])
+	}
+	mu.Unlock()
 	if d.State != "open" || len(d.Options) != 2 || d.Pick == nil || *d.Pick != 1 || d.AskerID != f.askerID || d.RecipientID != testUserID {
 		t.Fatalf("decision = %+v", d)
 	}

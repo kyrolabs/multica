@@ -125,9 +125,3 @@ LIMIT 1;
 UPDATE issue_decision SET state = 'withdrawn', closed_at = now()
 WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment_id') AND state = 'open'
 RETURNING *;
-
--- name: ListDecisionRecipientsForComment :many
--- Who a comment asks a decision of: the ask wrote their inbox row in the
--- comment's transaction, so the mention fanout skips them.
-SELECT recipient_id FROM issue_decision
-WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment_id');
