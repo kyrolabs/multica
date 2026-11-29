@@ -60,6 +60,8 @@
     },
     "archived_title": "Архив",
     "snoozed_title": "Отложенные",
+    "needs_you_title": "Ждёт вас",
+    "updates_title": "Новости",
     "archived_empty": "Нет архивных уведомлений",
     "unarchive_tooltip": "Восстановить из архива",
     "actions_aria": "Действия с уведомлением",

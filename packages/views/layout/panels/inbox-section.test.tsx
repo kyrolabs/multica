@@ -125,6 +125,8 @@ function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
     issue_priority: "none",
     read: false,
     archived: false,
+    // The live list opens on "Needs you": open requests.
+    request_state: "open",
     created_at: "2026-11-10T08:00:00Z",
     details: null,
     ...overrides,
@@ -542,7 +544,7 @@ describe("InboxSection", () => {
 
   it("collapses from its open tab, and a closed tab opens the section on that list", () => {
     renderSection([item({ id: "n1", issue_id: "issue-a" })]);
-    const inbox = screen.getByRole("tab", { name: /^Inbox/ });
+    const inbox = screen.getByRole("tab", { name: /^Needs you/ });
     expect(inbox).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(inbox);
     expect(useSidebarTreeStore.getState().inboxCollapsed).toBe(true);
@@ -558,17 +560,17 @@ describe("InboxSection", () => {
     const tablist = screen.getByRole("tablist");
     // A closed tab's name is folded away, still naming the tab for a screen reader.
     const label = (name: string) => within(tablist).getByText(name).closest("[data-tab-label]");
-    expect(label("Inbox")).not.toHaveClass("opacity-0");
-    expect(label("Snoozed")).toHaveClass("w-0", "opacity-0");
+    expect(label("Needs you")).not.toHaveClass("opacity-0");
+    expect(label("Updates")).toHaveClass("w-0", "opacity-0");
 
-    const inbox = screen.getByRole("tab", { name: /^Inbox/ });
+    const inbox = screen.getByRole("tab", { name: /^Needs you/ });
     inbox.focus();
     fireEvent.keyDown(inbox, { key: "ArrowRight" });
-    const snoozed = screen.getByRole("tab", { name: /^Snoozed/ });
-    expect(snoozed).toHaveAttribute("aria-selected", "true");
-    expect(snoozed).toHaveFocus();
-    expect(label("Snoozed")).not.toHaveClass("opacity-0");
-    expect(label("Inbox")).toHaveClass("w-0", "opacity-0");
+    const updates = screen.getByRole("tab", { name: /^Updates/ });
+    expect(updates).toHaveAttribute("aria-selected", "true");
+    expect(updates).toHaveFocus();
+    expect(label("Updates")).not.toHaveClass("opacity-0");
+    expect(label("Needs you")).toHaveClass("w-0", "opacity-0");
   });
 
   it("opens the display settings from their own button, as the other sections do", async () => {
@@ -756,22 +758,28 @@ describe("InboxSection", () => {
   });
 
   it("opens the next row a bulk archive leaves when it takes the open one", async () => {
+    // A bulk archive never takes an open request, so this runs on Updates.
     const { nav } = renderSection(
       [
-        item({ id: "n1", issue_id: "issue-a", title: "Open one", read: true }),
-        item({ id: "n2", issue_id: "issue-b", title: "Read one", read: true, created_at: "2026-11-09T08:00:00Z" }),
-        item({ id: "n3", issue_id: "issue-c", title: "Unread one", created_at: "2026-11-08T08:00:00Z" }),
+        item({ id: "n1", issue_id: "issue-a", title: "Open one", read: true, request_state: null }),
+        item({ id: "n2", issue_id: "issue-b", title: "Read one", read: true, request_state: null, created_at: "2026-11-09T08:00:00Z" }),
+        item({ id: "n3", issue_id: "issue-c", title: "Unread one", request_state: null, created_at: "2026-11-08T08:00:00Z" }),
       ],
       "issue-a",
+      "/acme/inbox?view=updates&issue=issue-a",
     );
     fireEvent.click(screen.getByRole("button", { name: "Inbox actions" }));
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive all read" }));
     expect(state.archiveAllRead).toHaveBeenCalledTimes(1);
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-c");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-c");
   });
 
   it("moves to Inbox Zero once a bulk archive takes every row", async () => {
-    const { nav } = renderSection([item({ id: "n1", issue_id: "issue-a", title: "Open one" })], "issue-a");
+    const { nav } = renderSection(
+      [item({ id: "n1", issue_id: "issue-a", title: "Open one", request_state: null })],
+      "issue-a",
+      "/acme/inbox?view=updates&issue=issue-a",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Inbox actions" }));
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Archive all" }));
     const dialog = await screen.findByRole("alertdialog");
@@ -1050,7 +1058,7 @@ describe("InboxSection", () => {
     const { nav } = renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/inbox?view=archived");
     expect(screen.getByRole("tab", { name: /^Archived/ })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
     expect(nav.replace).toHaveBeenCalledWith("/acme/inbox");
     expect(useInboxSelectionStore.getState().sectionTabByWorkspace["ws-1"]).toBe("inbox");
   });
@@ -1070,9 +1078,9 @@ describe("InboxSection", () => {
       );
       expect(await screen.findByRole("link", { name: /^Archived one/ })).toHaveAttribute("aria-current", "page");
 
-      fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
       expect(nav.replace).not.toHaveBeenCalled();
-      expect(screen.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
       expect(screen.getByRole("link", { name: /^Live one/ })).not.toHaveAttribute("aria-current");
 
       fireEvent.click(screen.getByRole("tab", { name: /^Archived/ }));
@@ -1115,7 +1123,7 @@ describe("InboxSection", () => {
           },
         ],
       );
-      fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
       expect(second.nav.replace).not.toHaveBeenCalled();
       expect(screen.getByRole("link", { name: /^Live one/ })).toBeInTheDocument();
     } finally {

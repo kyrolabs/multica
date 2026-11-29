@@ -284,6 +284,8 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
     issue_priority: null,
     read: true,
     archived: false,
+    // The live list opens on "Needs you": open requests.
+    request_state: "open",
     created_at: "2026-06-15T08:00:00Z",
     details: null,
     ...overrides,
@@ -829,8 +831,10 @@ describe("InboxPage", () => {
     render(<InboxPage />);
 
     // The test's `useT` labels every tab "Inbox", so they are located by order.
-    const [inboxTab, snoozedTab, archivedTab] = screen.getAllByRole("tab");
+    const [inboxTab, updatesTab, snoozedTab, archivedTab] = screen.getAllByRole("tab");
     expect(inboxTab).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(updatesTab!);
+    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates");
     fireEvent.click(archivedTab!);
     expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=archived");
     expect(screen.getByTestId("list").dataset.view).toBe("archived");

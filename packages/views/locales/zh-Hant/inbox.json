@@ -54,6 +54,8 @@
     },
     "archived_title": "已歸檔",
     "snoozed_title": "已延後",
+    "needs_you_title": "待你處理",
+    "updates_title": "動態",
     "archived_empty": "暫無已歸檔通知",
     "unarchive_tooltip": "取消歸檔",
     "actions_aria": "通知操作",

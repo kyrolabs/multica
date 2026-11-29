@@ -52,7 +52,8 @@ export type InboxTransitionDirection = "next" | "prev";
  * phone's Inbox page: the live Inbox, the issues snoozed out of it, and the
  * archive.
  */
-export type InboxTab = "inbox" | "snoozed" | "archived";
+/** "inbox" is "Needs you": open requests. "updates" is the rest of the live Inbox. */
+export type InboxTab = "inbox" | "updates" | "snoozed" | "archived";
 
 /**
  * Directional hint recorded right before the Inbox advances to the next item

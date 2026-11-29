@@ -198,6 +198,10 @@ func TestDemotedGuestCannotReadProjectlessNotifications(t *testing.T) {
 		if issueID != "" {
 			cols["issue_id"] = issueID
 			cols["type"] = "mentioned"
+			if !archived {
+				// The unread summary counts open requests.
+				cols["request_state"] = "open"
+			}
 		}
 		return dbfx.Insert(t, "inbox_item", cols)
 	}
@@ -340,7 +344,7 @@ func TestUnknownMemberRoleGrantsNothing(t *testing.T) {
 	for _, ws := range []string{testWorkspaceID, other} {
 		dbfx.Insert(t, "inbox_item", testutil.Cols{
 			"workspace_id": ws, "recipient_type": "member", "recipient_id": user,
-			"type": "mentioned", "severity": "info", "title": "unread",
+			"type": "mentioned", "severity": "info", "title": "unread", "request_state": "open",
 		})
 	}
 	var summary []InboxWorkspaceUnreadResponse

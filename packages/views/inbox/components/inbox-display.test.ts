@@ -169,13 +169,14 @@ describe("resolveDetailItem", () => {
 describe("inboxRowHref", () => {
   const p = paths.workspace("acme");
 
-  it("opens an issue's notification on the Inbox page, keyed by the issue", () => {
-    expect(inboxRowHref(p, item({ issue_identifier: "MUL-7", details: { comment_id: "c-1" } })))
+  it("opens an issue's notification on the Inbox page, keyed by the issue, on the tab it is listed in", () => {
+    expect(inboxRowHref(p, item({ issue_identifier: "MUL-7", details: { comment_id: "c-1" }, request_state: "open" })))
       .toBe("/acme/inbox?issue=issue-1");
+    expect(inboxRowHref(p, item({ request_state: "answered" }))).toBe("/acme/inbox?view=updates&issue=issue-1");
   });
 
   it("opens an issue-less notification by its own id, on the tab it is listed in", () => {
-    expect(inboxRowHref(p, item({ id: "n-1", issue_id: null }))).toBe("/acme/inbox?issue=n-1");
+    expect(inboxRowHref(p, item({ id: "n-1", issue_id: null }))).toBe("/acme/inbox?view=updates&issue=n-1");
     expect(inboxRowHref(p, item({}), "archived")).toBe("/acme/inbox?view=archived&issue=issue-1");
   });
 });

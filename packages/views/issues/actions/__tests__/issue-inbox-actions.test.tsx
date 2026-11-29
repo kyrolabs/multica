@@ -67,6 +67,8 @@ function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
     issue_priority: "none",
     read: true,
     archived: false,
+    // The live list opens on "Needs you": open requests.
+    request_state: "open",
     created_at: "2026-11-10T08:00:00Z",
     details: null,
     ...overrides,

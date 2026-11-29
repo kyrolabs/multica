@@ -1,5 +1,6 @@
 import type { InboxTab } from "@multica/core/inbox/selection-store";
 import type { WorkspacePaths } from "@multica/core/paths";
+import type { InboxSplit } from "@multica/core/inbox/requests";
 
 export type { InboxTab };
 
@@ -15,6 +16,7 @@ export type InboxView = "inbox" | "archived";
 
 export const ARCHIVED_VIEW_PARAM = "archived";
 export const SNOOZED_VIEW_PARAM = "snoozed";
+export const UPDATES_VIEW_PARAM = "updates";
 
 /**
  * The Inbox page's tab, from its `?view=`. The URL carries it so a refresh, a
@@ -22,7 +24,19 @@ export const SNOOZED_VIEW_PARAM = "snoozed";
  * actually in.
  */
 export function inboxTabFromParam(view: string | null): InboxTab {
-  return view === ARCHIVED_VIEW_PARAM ? "archived" : view === SNOOZED_VIEW_PARAM ? "snoozed" : "inbox";
+  if (view === ARCHIVED_VIEW_PARAM) return "archived";
+  if (view === SNOOZED_VIEW_PARAM) return "snoozed";
+  return view === UPDATES_VIEW_PARAM ? "updates" : "inbox";
+}
+
+/** Whether the tab lists the live Inbox: "Needs you" or "Updates". */
+export function isLiveInboxTab(tab: InboxTab): boolean {
+  return tab === "inbox" || tab === "updates";
+}
+
+/** The part of the live Inbox a tab lists; the other tabs read as "Needs you". */
+export function inboxTabSplit(tab: InboxTab): InboxSplit {
+  return tab === "updates" ? "updates" : "requests";
 }
 
 /**

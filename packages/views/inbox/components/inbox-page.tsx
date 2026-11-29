@@ -71,7 +71,7 @@ import {
   AlarmClock,
 } from "@multica/ui/icons";
 import type { InboxBulkArchiveResult, InboxItem } from "@multica/core/types";
-import { isOpenRequest } from "@multica/core/inbox/requests";
+import { isOpenRequest, matchesInboxSplit } from "@multica/core/inbox/requests";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -98,7 +98,7 @@ import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
 import { InboxContextMenuProvider } from "./inbox-context-menu";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "./use-unsubscribe-archive";
-import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "./inbox-view";
+import { inboxTabFromParam, inboxTabHref, inboxTabSplit, isLiveInboxTab, type InboxTab, type InboxView } from "./inbox-view";
 import { InboxTabs } from "./inbox-tabs";
 import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
@@ -136,6 +136,7 @@ import { useLimitRecoveryPrompt } from "../../modals/use-limit-recovery-prompt";
 
 /** The phone's Inbox list, apart from the Work panel section's. */
 const INBOX_PAGE_LIST = "page";
+const EMPTY_ITEMS: InboxItem[] = [];
 
 export function InboxPage() {
   const queryClient = useQueryClient();
@@ -178,6 +179,8 @@ export function InboxPage() {
   // The Snoozed tab lists issues, not notifications: what it opens is the
   // issue, with the bar that says when it comes back.
   const isSnoozedView = tab === "snoozed";
+  const isLiveTab = isLiveInboxTab(tab);
+  const split = inboxTabSplit(tab);
   // Which list a notification row belongs to; the Snoozed tab has none.
   const view: InboxView = isArchivedView ? "archived" : "inbox";
   const filters = useInboxFilters(wsId);
@@ -185,7 +188,9 @@ export function InboxPage() {
   const inboxQuery = useQuery({
     ...inboxListOptions(wsId), enabled: !isArchivedView,
   });
-  const { data: rawItems = [], isLoading: loading } = inboxQuery;
+  const { data: allItems = EMPTY_ITEMS, isLoading: loading } = inboxQuery;
+  // The open tab's part of the live Inbox: "Needs you" requests or "Updates".
+  const rawItems = useMemo(() => allItems.filter((item) => matchesInboxSplit(item, split)), [allItems, split]);
   // The live list never loaded (a refresh that fails keeps the loaded one).
   // An empty list is not an empty Inbox then.
   const liveFailed = !isArchivedView && inboxListLoad(inboxQuery) === "failed";
@@ -208,8 +213,8 @@ export function InboxPage() {
   const viewItems = isArchivedView ? archivedItems : items;
   // The paginated endpoint guarantees the priority projection, including on
   // empty pages.
-  const priorityFilterSupport = isArchivedView ? "supported" : inboxPriorityFilterSupport(rawItems);
-  const issueFieldsSupport = isArchivedView ? archiveIssueFields : inboxIssueFieldsSupport(rawItems);
+  const priorityFilterSupport = isArchivedView ? "supported" : inboxPriorityFilterSupport(allItems);
+  const issueFieldsSupport = isArchivedView ? archiveIssueFields : inboxIssueFieldsSupport(allItems);
   const activeFilters = useMemo(
     () => effectiveInboxFilters(filters, { priority: priorityFilterSupport, issueFields: issueFieldsSupport }),
     [filters, priorityFilterSupport, issueFieldsSupport],
@@ -245,7 +250,7 @@ export function InboxPage() {
     [filterRows, effectiveFilters, filterContext],
   );
   const hasActiveFilters = inboxFilterCount(effectiveFilters) > 0;
-  const selectedOnPage = viewItems.find((i) => (i.issue_id ?? i.id) === selectedKey);
+  const selectedOnPage = viewItems.find((i) => inboxRowKey(i) === selectedKey);
   // A deep link can point beyond every loaded page. Resolve its group directly
   // without adding it to the cursor chain or mistaking a page miss for a 404.
   // It asks with the view's filters, so the server answers with the group's
@@ -272,12 +277,12 @@ export function InboxPage() {
   // the filters itself. The page only opens the notification the URL names,
   // so changing a filter in the sidebar (even on another tab) never closes the
   // open detail.
-  const opensAnyLiveRow = !isCompact && tab === "inbox";
+  const opensAnyLiveRow = !isCompact && isLiveTab;
   const opensAnyArchivedRow = !isCompact && isArchivedView;
   // The open notification stays in place when something other than an Inbox
   // action takes it out of the live list (`keepOpenInboxRow`). On desktop
   // that list is the Work panel section's; a phone keeps it in the page's own.
-  const sectionList = useFilteredInboxRows(wsId, selectedKey || null, opensAnyLiveRow);
+  const sectionList = useFilteredInboxRows(wsId, selectedKey || null, opensAnyLiveRow, split);
   const pageList = useKeptOpenInboxRow(
     wsId,
     INBOX_PAGE_LIST,
@@ -285,7 +290,7 @@ export function InboxPage() {
     activeRows,
     selectedKey || null,
     effectiveFilters,
-    isCompact && tab === "inbox",
+    isCompact && isLiveTab,
   );
   // Leaving the page leaves its open row and releases any manual-unread guard,
   // so reopening the same notification later marks it read again.
@@ -297,7 +302,7 @@ export function InboxPage() {
     },
     [wsId],
   );
-  const keptRow = tab !== "inbox" ? null : opensAnyLiveRow ? sectionList.kept : pageList.kept;
+  const keptRow = !isLiveTab ? null : opensAnyLiveRow ? sectionList.kept : pageList.kept;
   // Left the Inbox rather than only the filters, so there is nothing left to act on.
   const settledRow = keptRow && keptRow.reason !== "filtered" ? keptRow : null;
   const selectionItems = useMemo(() => {
@@ -305,7 +310,7 @@ export function InboxPage() {
     if (opensAnyLiveRow) return settledRow ? [...items, settledRow.item] : items;
     if (!isArchivedView) return pageList.rows;
     if (selectedOnPage) {
-      return opensAnyArchivedRow && !filteredItems.some((i) => (i.issue_id ?? i.id) === selectedKey)
+      return opensAnyArchivedRow && !filteredItems.some((i) => inboxRowKey(i) === selectedKey)
         ? [...filteredItems, selectedOnPage]
         : filteredItems;
     }
@@ -341,16 +346,16 @@ export function InboxPage() {
   // Inbox zero: the bleeding m rises once, at the moment the last notification
   // leaves; opening an already-empty inbox shows it at rest. Archived and
   // filtered views are not inbox zero, so they never arm it.
-  const inboxZeroCount = tab !== "inbox" || hasActiveFilters || liveFailed ? -1 : visibleItems.length;
+  const inboxZeroCount = !isLiveTab || hasActiveFilters || liveFailed ? -1 : visibleItems.length;
   const [prevInboxZeroCount, setPrevInboxZeroCount] = useState(inboxZeroCount);
   const [inboxZeroRises, setInboxZeroRises] = useState(false);
   if (inboxZeroCount !== prevInboxZeroCount) {
     setPrevInboxZeroCount(inboxZeroCount);
     setInboxZeroRises(prevInboxZeroCount > 0 && inboxZeroCount === 0);
   }
-  const selected = selectionItems.find((i) => (i.issue_id ?? i.id) === selectedKey) ?? null;
+  const selected = selectionItems.find((i) => inboxRowKey(i) === selectedKey) ?? null;
   const selectedInView = selectedOnPage ?? (isArchivedView
-    ? [...lookupItems, ...presenceItems].find((i) => (i.issue_id ?? i.id) === selectedKey)
+    ? [...lookupItems, ...presenceItems].find((i) => inboxRowKey(i) === selectedKey)
     : null);
   const selectionFilteredOut = isCompact && !isSnoozedView && !!selectedKey && !!selectedInView && !selected;
 
@@ -769,7 +774,7 @@ export function InboxPage() {
   // U toggles unread/read on any open live notification (issue-backed or not).
   useInboxShortcut(
     "markInboxUnread",
-    selected && tab === "inbox" && !settledRow
+    selected && isLiveTab && !settledRow
       ? () => (selected.read === true ? handleMarkUnread(selected.id) : handleMarkRead(selected.id))
       : null,
   );
@@ -873,7 +878,8 @@ export function InboxPage() {
   // -- Shared sub-components --------------------------------------------------
 
   const tabLabel = {
-    inbox: t(($) => $.page.title),
+    inbox: t(($) => $.list.needs_you_title),
+    updates: t(($) => $.list.updates_title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   }[tab];
@@ -908,7 +914,7 @@ export function InboxPage() {
       {/* Batch actions are the live Inbox's only. Every entry archives from it,
           so offering them while another list is on screen reads as "archive
           all of these" and does the opposite of what it looks like. */}
-      {tab === "inbox" && (
+      {isLiveTab && (
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
@@ -1100,7 +1106,7 @@ export function InboxPage() {
   // tab the snoozed issue itself.
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
-    item: tab === "inbox" ? (detailItem ?? undefined) : undefined,
+    item: isLiveTab ? (detailItem ?? undefined) : undefined,
     bar: (issueActions) =>
       isArchivedView && detailItem ? (
         <InboxArchivedBar

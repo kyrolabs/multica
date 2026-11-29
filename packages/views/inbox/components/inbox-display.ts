@@ -1,4 +1,5 @@
 import { inboxRowKey } from "@multica/core/inbox/open-row";
+import { isOpenRequest } from "@multica/core/inbox/requests";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
@@ -127,6 +128,11 @@ export function inboxIssueRef(item: Pick<InboxItem, "issue_identifier">, issueId
  * page lands on the comment or app request the notification is about, and
  * the issue's own page is one click away from there.
  */
-export function inboxRowHref(p: WorkspacePaths, item: InboxItem, tab: InboxTab = "inbox"): string {
+// A live row opens on its own tab: an open request on "Needs you", any other row on "Updates".
+export function inboxRowHref(
+  p: WorkspacePaths,
+  item: InboxItem,
+  tab: InboxTab = isOpenRequest(item) || item.archived ? "inbox" : "updates",
+): string {
   return inboxTabHref(p, tab, inboxRowKey(item));
 }

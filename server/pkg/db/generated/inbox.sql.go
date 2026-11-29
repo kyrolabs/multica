@@ -365,41 +365,36 @@ func (q *Queries) CountUnreadInbox(ctx context.Context, arg CountUnreadInboxPara
 }
 
 const countUnreadInboxByWorkspace = `-- name: CountUnreadInboxByWorkspace :many
-SELECT newest.workspace_id, count(*) AS count
-FROM (
-    SELECT DISTINCT ON (i.workspace_id, COALESCE(i.issue_id, i.id))
-        i.workspace_id, i.read
-    FROM inbox_item i
-    JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
-        AND m.role IN ('owner', 'admin', 'member', 'guest')
-    WHERE i.recipient_type = 'member'
-      AND i.recipient_id = $1
-      AND i.archived = false
-      -- MUL-9333: a snoozed issue does not count until it comes back.
-      AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
-      -- MUL-8472: issues in private projects the recipient is not a member
-      -- of do not count.
-      AND NOT EXISTS (
-          SELECT 1 FROM issue private_issue
-          JOIN project private_project ON private_project.id = private_issue.project_id
-          WHERE private_issue.id = i.issue_id
-            AND private_project.visibility = 'private'
-            AND NOT EXISTS (
-                SELECT 1 FROM project_member pm
-                WHERE pm.project_id = private_project.id AND pm.user_id = i.recipient_id
-            )
-      )
-      -- MUL-9420: a guest counts only issues in its own projects, so nothing
-      -- outside a project and nothing in a project it is not a member of.
-      AND (m.role <> 'guest' OR EXISTS (
-          SELECT 1 FROM issue guest_issue
-          JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = i.recipient_id
-          WHERE guest_issue.id = i.issue_id
-      ))
-    ORDER BY i.workspace_id, COALESCE(i.issue_id, i.id), i.created_at DESC
-) newest
-WHERE newest.read = false
-GROUP BY newest.workspace_id
+SELECT i.workspace_id, count(*) AS count
+FROM inbox_item i
+JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
+    AND m.role IN ('owner', 'admin', 'member', 'guest')
+WHERE i.recipient_type = 'member'
+  AND i.recipient_id = $1
+  AND i.archived = false
+  AND i.request_state = 'open'
+  -- MUL-9333: a snoozed issue does not count until it comes back.
+  AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  -- MUL-8472: issues in private projects the recipient is not a member
+  -- of do not count.
+  AND NOT EXISTS (
+      SELECT 1 FROM issue private_issue
+      JOIN project private_project ON private_project.id = private_issue.project_id
+      WHERE private_issue.id = i.issue_id
+        AND private_project.visibility = 'private'
+        AND NOT EXISTS (
+            SELECT 1 FROM project_member pm
+            WHERE pm.project_id = private_project.id AND pm.user_id = i.recipient_id
+        )
+  )
+  -- MUL-9420: a guest counts only issues in its own projects, so nothing
+  -- outside a project and nothing in a project it is not a member of.
+  AND (m.role <> 'guest' OR EXISTS (
+      SELECT 1 FROM issue guest_issue
+      JOIN project_member gpm ON gpm.project_id = guest_issue.project_id AND gpm.user_id = i.recipient_id
+      WHERE guest_issue.id = i.issue_id
+  ))
+GROUP BY i.workspace_id
 `
 
 type CountUnreadInboxByWorkspaceRow struct {
@@ -407,17 +402,13 @@ type CountUnreadInboxByWorkspaceRow struct {
 	Count       int64       `json:"count"`
 }
 
-// Per-workspace unread inbox counts for a recipient member, matching the
-// inbox UI's deduplicated view: notifications are grouped per issue
-// (Linear-style, one row per issue) and an issue counts as unread only when
-// its NEWEST non-archived item is unread. Opening an issue reads the whole
-// group now (MUL-8618), but rows read before that read only the newest item,
-// so counting raw unread rows would keep those older siblings alive and light
-// the switcher dot for a workspace whose inbox the user sees as empty
-// (MUL-3695). Items without an issue group on their own id. The
-// member join keeps counts scoped to workspaces the user still belongs to,
-// so a stale item left behind in a workspace the user has since left, or holds
-// a role this build does not know in, cannot light the dot.
+// Per-workspace inbox badge counts for a recipient member: their open
+// requests (inbox.IsRequest), read or not, since reading a request does not
+// answer it. Updates never raise the badge. A snoozed request counts once it
+// comes back. The member join keeps counts scoped to workspaces the user
+// still belongs to, so a stale item left behind in a workspace the user has
+// since left, or holds a role this build does not know in, cannot light the
+// dot.
 func (q *Queries) CountUnreadInboxByWorkspace(ctx context.Context, recipientID pgtype.UUID) ([]CountUnreadInboxByWorkspaceRow, error) {
 	rows, err := q.db.Query(ctx, countUnreadInboxByWorkspace, recipientID)
 	if err != nil {

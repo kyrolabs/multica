@@ -72,7 +72,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
     recipient_id: "member-1", actor_type: "agent", actor_id: "agent-1",
     type: "new_comment", severity: "info", issue_id: "issue-a",
     title: "Issue title", body: null, issue_status: "todo", issue_priority: "high",
-    read: false, archived: false, created_at: "2026-06-15T08:00:00Z", details: null,
+    read: false, archived: false, request_state: "open", created_at: "2026-06-15T08:00:00Z", details: null,
     ...overrides,
   };
 }

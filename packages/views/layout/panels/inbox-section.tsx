@@ -46,7 +46,14 @@ import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
 import { getInboxDisplayTitle, getInboxMentionLine, inboxRowHref, isAutopilotQuotaNotice } from "../../inbox/components/inbox-display";
 import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
-import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "../../inbox/components/inbox-view";
+import {
+  inboxTabFromParam,
+  inboxTabHref,
+  inboxTabSplit,
+  isLiveInboxTab,
+  type InboxTab,
+  type InboxView,
+} from "../../inbox/components/inbox-view";
 import { InboxTabs } from "../../inbox/components/inbox-tabs";
 import { InboxArchiveAllDialog } from "../../inbox/components/inbox-archive-all-dialog";
 import { InboxContextMenuProvider, useInboxContextMenu } from "../../inbox/components/inbox-context-menu";
@@ -107,7 +114,9 @@ export const INBOX_LIST = "inbox";
  * which issues it shows. `openKey`: see `useFilteredInboxRows`.
  */
 export function useInboxSectionRows(wsId: string | undefined, openKey: string | null) {
-  const list = useFilteredInboxRows(wsId ?? "", openKey);
+  // The section's tab picks the part of the live Inbox: "Needs you" or "Updates".
+  const sectionTab = useInboxSelectionStore((s) => s.sectionTabByWorkspace[wsId ?? ""] ?? "inbox");
+  const list = useFilteredInboxRows(wsId ?? "", openKey, true, inboxTabSplit(sectionTab));
   const { rows } = list;
   const limit = useSidebarTreeStore((s) => s.inboxSettings.limit);
   const collapsed = useSidebarTreeStore((s) => s.inboxCollapsed);
@@ -117,7 +126,7 @@ export function useInboxSectionRows(wsId: string | undefined, openKey: string | 
   // would leave, and the open issue's highlight with it.
   const displayed = useMemo(() => {
     if (expanded) return rows;
-    const open = openKey ? rows.findIndex((item) => (item.issue_id ?? item.id) === openKey) : -1;
+    const open = openKey ? rows.findIndex((item) => inboxRowKey(item) === openKey) : -1;
     return open >= limit ? [...rows.slice(0, limit - 1), rows[open]!] : rows.slice(0, limit);
   }, [expanded, rows, limit, openKey]);
 
@@ -215,7 +224,7 @@ export function InboxSection({
     // open issue/notification just because the user browsed another tab.
     if (onInboxPage && !pageKey && next !== pageTab) replace(inboxTabHref(p, next));
   };
-  const openRowKey = pageTab === "inbox" ? pageKey : null;
+  const openRowKey = isLiveInboxTab(pageTab) ? pageKey : null;
   const snoozed = useSnoozedInboxRows(wsId);
   const archived = useArchivedInboxRows(wsId, tab === "archived" && !collapsed);
   const prefetchTab = useInboxTabPrefetch(wsId, archived);
@@ -409,7 +418,7 @@ export function InboxSection({
 
   // Every tab shows rows or a note once it has loaded; until then it shows nothing.
   const tabLoading =
-    tab === "inbox"
+    isLiveInboxTab(tab)
       ? displayed.length === 0 && !list.filtered && list.load === "loading"
       : tab === "snoozed"
         ? snoozed.rows.length === 0 && snoozed.load === "loading"
@@ -456,7 +465,7 @@ export function InboxSection({
               rows={all}
               totalActiveCount={totalActiveCount}
               openRowKey={openRowKey}
-              bulk={tab === "inbox"}
+              bulk={isLiveInboxTab(tab)}
               triggerRef={actionsRef}
               filterOpen={filterOpen}
               onOpenFilter={() => setFilterOpen(true)}
@@ -555,7 +564,7 @@ export function InboxSection({
             }}
           />
         )}
-        {tab === "inbox" && all.length > limit && (
+        {isLiveInboxTab(tab) && all.length > limit && (
           <button
             type="button"
             aria-expanded={expanded}

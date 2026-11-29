@@ -221,8 +221,8 @@ func TestDeleteInboxItemIsHumanOnly(t *testing.T) {
 func TestUnreadInboxSummaryTaskCredentialStaysInBoundWorkspace(t *testing.T) {
 	f := newInboxWriteFixture(t)
 	other := newInboxWriteFixture(t)
-	f.item(t)
-	other.item(t)
+	// The summary counts open requests.
+	dbfx.Exec(t, `UPDATE inbox_item SET request_state = 'open' WHERE id = ANY($1::uuid[])`, []string{f.item(t), other.item(t)})
 	token := f.taskToken(t, testUserID)
 
 	for _, agentFirst := range []bool{true, false} {

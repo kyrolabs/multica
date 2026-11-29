@@ -56,6 +56,8 @@
     },
     "archived_title": "Archived",
     "snoozed_title": "Snoozed",
+    "needs_you_title": "Needs you",
+    "updates_title": "Updates",
     "archived_empty": "No archived notifications",
     "unarchive_tooltip": "Unarchive",
     "actions_aria": "Notification actions",

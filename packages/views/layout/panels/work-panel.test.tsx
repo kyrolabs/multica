@@ -295,6 +295,8 @@ function inboxItem(issue: Issue): InboxItem {
     issue_priority: "none",
     read: false,
     archived: false,
+    // The live list opens on "Needs you": open requests.
+    request_state: "open",
     created_at: "2026-11-10T08:00:00Z",
     details: null,
   };
@@ -849,7 +851,7 @@ describe("KeptRowsRelease Inbox Zero undo", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open archived issue" }));
     expect(useInboxSelectionStore.getState().heldRows["ws-1:section"]).toBeUndefined();
 
-    fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
     expect(screen.queryByRole("link", { name: INBOX_ROW_NAME })).toBeNull();
   });
 
@@ -857,11 +859,11 @@ describe("KeptRowsRelease Inbox Zero undo", () => {
     renderPanel(`/acme/inbox?view=archived&issue=${ISSUE.id}`, [], [], [], [inboxItem(OTHER)]);
     expect(screen.getByRole("tab", { name: /^Archived/ })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.click(screen.getByRole("tab", { name: /^Inbox/ }));
-    expect(screen.getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
+    expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Open peek" }));
     const peek = screen.getByTestId("peek");
-    expect(within(peek).getByRole("tab", { name: /^Inbox/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(peek).getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
   });
 });

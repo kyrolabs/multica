@@ -3,24 +3,26 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { animate, motion, useMotionValue, type AnimationPlaybackControls, type MotionValue } from "motion/react";
 import { useReducedMotion } from "@multica/core/appearance";
-import { AlarmClock, Archive, Inbox } from "@multica/ui/icons";
+import { AlarmClock, Archive, Bell, Inbox } from "@multica/ui/icons";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@multica/ui/components/ui/tooltip";
 import { UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../../i18n";
 import type { InboxTab } from "./inbox-view";
 
-const TABS: readonly InboxTab[] = ["inbox", "snoozed", "archived"];
+const TABS: readonly InboxTab[] = ["inbox", "updates", "snoozed", "archived"];
 
 const TAB_ICONS: Record<InboxTab, typeof Inbox> = {
   inbox: Inbox,
+  updates: Bell,
   snoozed: AlarmClock,
   archived: Archive,
 };
 
 /**
- * The Inbox's three lists as tabs: the live Inbox with its unread count, the
- * issues snoozed out of it with theirs, and the archive. The Work panel's
+ * The Inbox's lists as tabs: "Needs you" (open requests) with their count,
+ * "Updates" (everything else that arrived, which never raises the count), the
+ * issues snoozed out of the Inbox with theirs, and the archive. The Work panel's
  * Inbox section shows them in its header; a phone's Inbox page, in its own.
  *
  * In the section header only the open tab carries its name: the other two are
@@ -44,7 +46,7 @@ export function InboxTabs({
   onSelect: (tab: InboxTab) => void;
   /** Called when a tab is pointed at or focused, so its list can load before the click. */
   onPrefetch?: (tab: InboxTab) => void;
-  /** Left out (or 0) to show no count. */
+  /** Open requests on "Needs you"; left out (or 0) to show no count. */
   unread?: number;
   snoozed?: number;
   /** Set when selecting the open tab again collapses the list it heads. */
@@ -62,7 +64,8 @@ export function InboxTabs({
   const [folding, setFolding] = useState<InboxTab | null>(null);
   const highlight = useTabSwitchMotion(listRef, tab, section, reduceMotion ? 0 : UI_MOTION_DURATION.standard, setFolding);
   const labels: Record<InboxTab, string> = {
-    inbox: t(($) => $.page.title),
+    inbox: t(($) => $.list.needs_you_title),
+    updates: t(($) => $.list.updates_title),
     snoozed: t(($) => $.list.snoozed_title),
     archived: t(($) => $.list.archived_title),
   };
@@ -81,7 +84,7 @@ export function InboxTabs({
     <div
       ref={listRef}
       role="tablist"
-      aria-label={labels.inbox}
+      aria-label={t(($) => $.page.title)}
       onKeyDown={onKeyDown}
       className={cn("relative flex min-w-0 items-center gap-0.5", section ? "-ml-1.5" : "-ml-2", className)}
     >
@@ -95,7 +98,7 @@ export function InboxTabs({
       {TABS.map((id) => {
         const active = id === tab;
         const count = counts[id] ?? 0;
-        const iconOnly = size === "section" && !active;
+        const iconOnly = !active;
         const countClass = cn("shrink-0 tabular-nums", id === "inbox" ? "text-brand" : "text-faint-foreground");
         const Icon = TAB_ICONS[id];
         const button = (
@@ -132,9 +135,17 @@ export function InboxTabs({
                 </span>
                 {id === "inbox" && count > 0 && <span className={cn(countClass, active ? "px-0.5" : "ml-1")}>{count}</span>}
               </>
-            ) : (
+            ) : active ? (
               <>
                 <span className="truncate">{labels[id]}</span>
+                {count > 0 && <span className={countClass}>{count}</span>}
+              </>
+            ) : (
+              // Four tabs do not fit a phone's header by name: the closed
+              // ones are icons, named by their tooltip and label.
+              <>
+                <Icon aria-hidden className="size-4 shrink-0" />
+                <span className="sr-only">{labels[id]}</span>
                 {count > 0 && <span className={countClass}>{count}</span>}
               </>
             )}

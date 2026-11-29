@@ -13,6 +13,7 @@ import {
   useInboxFilters,
 } from "@multica/core/inbox/filter-store";
 import type { AgentTask, InboxItem } from "@multica/core/types";
+import { matchesInboxSplit, type InboxSplit } from "@multica/core/inbox/requests";
 import { deriveIssueSurfaceActivity } from "../../issues/surface/activity";
 import { useKeptOpenInboxRow } from "./use-kept-open-inbox-row";
 
@@ -42,7 +43,8 @@ export function inboxListLoad(query: {
 const EMPTY_TASKS: AgentTask[] = [];
 
 /**
- * The live Inbox as the Work panel lists it: one row per issue, newest first,
+ * The live Inbox as the Work panel lists it, its "Needs you" requests or its
+ * other updates (`split`): one row per issue, newest first,
  * under the workspace's Inbox filters (the same ones the phone's Inbox page
  * sets).
  *
@@ -54,13 +56,21 @@ const EMPTY_TASKS: AgentTask[] = [];
  *
  * `enabled: false` reads nothing, for a caller that may not need the list.
  */
-export function useFilteredInboxRows(wsId: string, openKey: string | null, enabled = true) {
+export function useFilteredInboxRows(
+  wsId: string,
+  openKey: string | null,
+  enabled = true,
+  split: InboxSplit = "requests",
+) {
   const query = useQuery({ ...inboxListOptions(wsId), enabled: enabled && !!wsId });
   const raw = query.data ?? EMPTY_INBOX;
   const stored = useInboxFilters(wsId);
-  // Every notification, not one per issue: the notification filters match any
-  // notification of an issue.
-  const notifications = useMemo(() => raw.filter((item) => !item.archived), [raw]);
+  // Every notification of the split, not one per issue: the notification
+  // filters match any notification of an issue.
+  const notifications = useMemo(
+    () => raw.filter((item) => !item.archived && matchesInboxSplit(item, split)),
+    [raw, split],
+  );
   const priorityFilterSupport = inboxPriorityFilterSupport(raw);
   const issueFieldsSupport = inboxIssueFieldsSupport(raw);
   const filters = useMemo(
@@ -86,7 +96,7 @@ export function useFilteredInboxRows(wsId: string, openKey: string | null, enabl
   );
   const { rows, kept } = useKeptOpenInboxRow(
     wsId,
-    INBOX_SECTION_LIST,
+    split === "requests" ? INBOX_SECTION_LIST : `${INBOX_SECTION_LIST}:${split}`,
     filtered,
     notifications,
     openKey,

@@ -54,6 +54,8 @@
     },
     "archived_title": "アーカイブ済み",
     "snoozed_title": "スヌーズ中",
+    "needs_you_title": "要対応",
+    "updates_title": "更新",
     "archived_empty": "アーカイブされた通知はありません",
     "unarchive_tooltip": "アーカイブ解除",
     "actions_aria": "通知の操作",

@@ -54,6 +54,8 @@
     },
     "archived_title": "已归档",
     "snoozed_title": "已延后",
+    "needs_you_title": "待你处理",
+    "updates_title": "动态",
     "archived_empty": "暂无已归档通知",
     "unarchive_tooltip": "取消归档",
     "actions_aria": "通知操作",

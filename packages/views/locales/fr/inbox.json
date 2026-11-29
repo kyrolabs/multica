@@ -56,6 +56,8 @@
     },
     "archived_title": "Archivées",
     "snoozed_title": "Reportés",
+    "needs_you_title": "Pour vous",
+    "updates_title": "Nouvelles",
     "archived_empty": "Aucune notification archivée",
     "unarchive_tooltip": "Désarchiver",
     "actions_aria": "Actions de notification",
