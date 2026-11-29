@@ -31,11 +31,6 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 		if note, _ := payload[handler.InboxCloseNotePayloadKey].(bool); note {
 			return
 		}
-		// A reply from a request's card, or a decision's option, answered
-		// exactly that request; it answers no sibling.
-		if answered, _ := payload[handler.InboxRequestAnswerPayloadKey].(bool); answered {
-			return
-		}
 		if err := inbox.Answer(context.Background(), queries, bus,
 			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.AuthorID), parseUUID(c.ID), c.Content); err != nil {
 			slog.Error("inbox: answer requests failed", "comment_id", c.ID, "error", err)

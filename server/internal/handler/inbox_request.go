@@ -23,11 +23,6 @@ import (
 // so the answer rule does not take the note for an answer.
 const InboxCloseNotePayloadKey = "inbox_close_note"
 
-// InboxRequestAnswerPayloadKey marks the comment:created event of a reply that
-// answered one request in its own transaction (inbox_request_id): the answer
-// rule leaves the other requests in its thread open.
-const InboxRequestAnswerPayloadKey = "inbox_request_answer"
-
 // closedWithoutAnswerNote is the reply "Close without answer" leaves in a
 // mention's thread, so whoever asked knows no answer is coming.
 const closedWithoutAnswerNote = "Closed without an answer."
@@ -53,6 +48,10 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 // close note. It writes the error response itself when it fails.
 func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, prev db.InboxItem) (db.InboxItem, bool) {
 	userID := requestUserID(r)
+	if _, ok := h.decisionOfRequest(r, h.Queries, prev); ok && isMachineCredentialActor(r) {
+		writeError(w, http.StatusForbidden, "only the member asked can close this decision")
+		return db.InboxItem{}, false
+	}
 	tx, err := h.TxStarter.Begin(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to close request")
@@ -140,6 +139,18 @@ func (h *Handler) inboxRequestForReply(w http.ResponseWriter, r *http.Request, i
 	if !inbox.IsOpenRequest(item) {
 		writeError(w, http.StatusConflict, "the request is no longer open")
 		return db.InboxItem{}, false
+	}
+	// A structured decision is answered by its recipient in person, under its
+	// own question, so the answer and the decision commit together.
+	if d, ok := h.decisionOfRequest(r, h.Queries, item); ok {
+		if isMachineCredentialActor(r) {
+			writeError(w, http.StatusForbidden, "only the member asked can answer this decision")
+			return db.InboxItem{}, false
+		}
+		if parentID != d.CommentID {
+			writeError(w, http.StatusBadRequest, "a reply to this decision goes under its question")
+			return db.InboxItem{}, false
+		}
 	}
 	if question, ok := h.requestComment(r, h.Queries, item); ok {
 		if !parentID.Valid || !h.sameThread(r, issue.WorkspaceID, parentID, question.ID) {

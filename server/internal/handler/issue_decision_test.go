@@ -402,3 +402,78 @@ func TestAnswerByOptionWakesTheAskingAgent(t *testing.T) {
 		t.Fatalf("queued after the answer: asker=%d bystander=%d, want 1 and 0", queued(asker), queued(other))
 	}
 }
+
+// reply posts a comment on the fixture's issue as userID through CreateComment.
+func (f decisionFixture) reply(t *testing.T, userID string, body map[string]any, headers ...string) *testutil.Response {
+	t.Helper()
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body),
+		append([]string{"X-User-ID", userID, "X-Workspace-ID", f.workspaceID}, headers...)...)
+	return testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID))
+}
+
+// The card's Send on a decision posts a reply that answers the decision and
+// its request in the comment's transaction; an ordinary reply under the
+// question does the same.
+func TestReplyUnderTheQuestionAnswersTheDecision(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, card := f.ask(t, map[string]any{"question": "Which one?", "options": []string{"A", "B"}})
+	cardRow := f.mentionRow(t, card)
+	f.reply(t, testUserID, map[string]any{"content": "B, shorter", "inbox_request_id": cardRow}).Want(http.StatusBadRequest)
+	f.reply(t, testUserID, map[string]any{"content": "B, shorter", "inbox_request_id": cardRow, "parent_id": card.CommentID}).Want(http.StatusCreated)
+	if state, option := decisionState(t, card.ID); state != "answered" || option != nil {
+		t.Fatalf("card reply: decision=%q option=%v, want answered in free text", state, option)
+	}
+	if state := requestState(t, cardRow); state != "answered" {
+		t.Fatalf("card reply: request=%q, want answered", state)
+	}
+
+	_, thread := f.ask(t, map[string]any{"question": "Ship today?"})
+	threadRow := f.mentionRow(t, thread)
+	f.reply(t, testUserID, map[string]any{"content": "Yes", "parent_id": thread.CommentID}).Want(http.StatusCreated)
+	if state, _ := decisionState(t, thread.ID); state != "answered" || requestState(t, threadRow) != "answered" {
+		t.Fatalf("thread reply: decision=%q request=%q, want both answered", state, requestState(t, threadRow))
+	}
+}
+
+// A follow-up asked under a question owns the replies under it: answering
+// the follow-up, then replying again under it, leaves the first question open.
+func TestReplyUnderAFollowUpAnswersOnlyTheFollowUp(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, first := f.ask(t, map[string]any{"question": "First?"})
+	_, follow := f.ask(t, map[string]any{"question": "Follow-up?", "parent_id": first.CommentID})
+	firstRow := f.mentionRow(t, first)
+	f.reply(t, testUserID, map[string]any{"content": "Follow-up: yes", "parent_id": follow.CommentID}).Want(http.StatusCreated)
+	if a, b := func() string { s, _ := decisionState(t, first.ID); return s }(), func() string { s, _ := decisionState(t, follow.ID); return s }(); a != "open" || b != "answered" {
+		t.Fatalf("first=%q follow-up=%q, want open and answered", a, b)
+	}
+	f.reply(t, testUserID, map[string]any{"content": "and one more note", "parent_id": follow.CommentID}).Want(http.StatusCreated)
+	if s, _ := decisionState(t, first.ID); s != "open" || requestState(t, firstRow) != "open" {
+		t.Fatalf("a second reply under the answered follow-up moved the first question: decision=%q request=%q", s, requestState(t, firstRow))
+	}
+}
+
+// A machine credential that resolves to the recipient settles no decision on
+// any path: an ordinary reply, a card reply, or Close without answer.
+func TestMachineCredentialSettlesNoDecisionOnAnyPath(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Which one?", "options": []string{"A", "B"}})
+	rowID := f.mentionRow(t, d)
+	f.reply(t, testUserID, map[string]any{"content": "A", "parent_id": d.CommentID}, "X-Actor-Source", "cloud_pat").Want(http.StatusCreated)
+	f.reply(t, testUserID, map[string]any{"content": "A", "parent_id": d.CommentID, "inbox_request_id": rowID}, "X-Actor-Source", "cloud_pat").Want(http.StatusForbidden)
+	req := testutil.WithHeaders(inboxRequest(http.MethodPost, "/api/inbox/"+rowID+"/close-request", f.workspaceID), "X-Actor-Source", "cloud_pat")
+	if code := testutil.Call(t, inboxWorkspaceHandler(testHandler.CloseInboxRequest), withURLParam(req, "id", rowID)).Code; code != http.StatusForbidden {
+		t.Fatalf("close-request with a cloud PAT: status %d, want 403", code)
+	}
+	if s, _ := decisionState(t, d.ID); s != "open" || requestState(t, rowID) != "open" {
+		t.Fatalf("after machine attempts: decision=%q request=%q, want both open", s, requestState(t, rowID))
+	}
+}
+
+func TestAskIssueDecisionRefusesAGuest(t *testing.T) {
+	f := newDecisionFixture(t)
+	guest := dbfx.User(t, "Guest", "decision-guest-"+uuid.NewString()+"@multica.ai")
+	dbfx.Member(t, f.workspaceID, guest, "guest")
+	if resp, _ := f.ask(t, map[string]any{"question": "Can a guest answer?", "recipient_id": guest}); resp.Code != http.StatusBadRequest {
+		t.Fatalf("asking a guest: status %d, want 400", resp.Code)
+	}
+}

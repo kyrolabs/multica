@@ -37,7 +37,9 @@ WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
 RETURNING *;
 
 -- name: CloseInboxThreadRequests :many
--- A resolved thread closes every open mention request raised in it.
+-- A resolved thread closes every open mention request raised in it, except a
+-- structured decision's: anyone, an agent included, can resolve a thread, and
+-- only the recipient answers or declines a decision (or the asker withdraws).
 UPDATE inbox_item i SET request_state = 'closed', request_closed_at = now()
 WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.issue_id = sqlc.arg('issue_id')
@@ -46,6 +48,9 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
   AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
       = comment_thread_root_id(sqlc.arg('comment_id')::uuid)
+  AND NOT EXISTS (SELECT 1 FROM issue_decision d
+                  WHERE d.workspace_id = i.workspace_id
+                    AND d.comment_id = NULLIF(i.details->>'comment_id', '')::uuid)
 RETURNING i.id, i.recipient_id;
 
 -- name: CloseInboxAssignmentRequests :many

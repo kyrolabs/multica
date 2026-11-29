@@ -39,8 +39,8 @@ func OwnRow(item db.InboxItem) bool {
 	return item.RequestState.Valid && (item.RequestState.String == RequestOpen || item.RequestState.String == RequestAnswered)
 }
 
-// Answer marks the author's open mention requests, and open decisions, in
-// commentID's thread as answered by it. Later comments, an agent's thanks included, do not reopen
+// Answer marks the author's open mention requests in commentID's thread as
+// answered by it. Later comments, an agent's thanks included, do not reopen
 // them: only a new request is open.
 func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, authorID, commentID pgtype.UUID, content string) error {
 	rows, err := queries.AnswerInboxRequests(ctx, db.AnswerInboxRequestsParams{
@@ -54,27 +54,6 @@ func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID
 		return err
 	}
 	for _, r := range rows {
-		publishRequestChanged(pub, workspaceID, r.RecipientID, r.ID)
-	}
-	// A decision is answered, with its request, only by a reply under its own
-	// comment, so a sibling question in the same thread stays open.
-	answered, err := queries.AnswerIssueDecisionsForReply(ctx, db.AnswerIssueDecisionsForReplyParams{
-		WorkspaceID: workspaceID, IssueID: issueID, RecipientID: authorID, CommentID: commentID, Answer: answerText(content),
-	})
-	if err != nil || len(answered) == 0 {
-		return err
-	}
-	commentIDs := make([]string, len(answered))
-	for i, id := range answered {
-		commentIDs[i] = util.UUIDToString(id)
-	}
-	decided, err := queries.AnswerInboxRequestsForComments(ctx, db.AnswerInboxRequestsForCommentsParams{
-		WorkspaceID: workspaceID, RecipientID: authorID, CommentIds: commentIDs, Answer: answerText(content),
-	})
-	if err != nil {
-		return err
-	}
-	for _, r := range decided {
 		publishRequestChanged(pub, workspaceID, r.RecipientID, r.ID)
 	}
 	return nil
@@ -92,11 +71,7 @@ func CloseThread(ctx context.Context, queries *db.Queries, pub Publisher, worksp
 	for _, r := range rows {
 		publishRequestChanged(pub, workspaceID, r.RecipientID, r.ID)
 	}
-	// So does a decision asked in it: declined, as its request is closed.
-	_, err = queries.CloseIssueDecisionsInThread(ctx, db.CloseIssueDecisionsInThreadParams{
-		WorkspaceID: workspaceID, IssueID: issueID, CommentID: commentID,
-	})
-	return err
+	return nil
 }
 
 // CloseAssignments closes the issue's open assignment requests whose

@@ -37,10 +37,11 @@ WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
   AND recipient_id = sqlc.arg('recipient_id') AND state = 'open'
 RETURNING *;
 
--- name: AnswerIssueDecisionsForReply :many
--- A comment by the recipient that replies to a decision's comment, directly or
--- under a reply to it, answers that decision in free text. A sibling decision
--- in the same thread is not an ancestor of the reply, so it stays open.
+-- name: NearestIssueDecisionForReply :one
+-- The question a reply by recipient_id answers: the decision asked of them
+-- whose comment is the reply's nearest ancestor, in any state. A reply under
+-- a follow-up question belongs to the follow-up, not to the question above
+-- it, even once the follow-up is answered.
 WITH RECURSIVE ancestors AS (
     SELECT c.parent_id AS id, 1 AS depth FROM comment c
     WHERE c.id = sqlc.arg('comment_id')::uuid AND c.workspace_id = sqlc.arg('workspace_id')
@@ -48,14 +49,14 @@ WITH RECURSIVE ancestors AS (
     SELECT c.parent_id, a.depth + 1 FROM comment c JOIN ancestors a ON c.id = a.id
     WHERE c.parent_id IS NOT NULL AND a.depth < 256
 )
-UPDATE issue_decision d SET state = 'answered', answer = sqlc.arg('answer')::text, closed_at = now()
-WHERE d.workspace_id = sqlc.arg('workspace_id') AND d.issue_id = sqlc.arg('issue_id')
-  AND d.recipient_id = sqlc.arg('recipient_id') AND d.state = 'open'
-  AND d.comment_id IN (SELECT a.id FROM ancestors a WHERE a.id IS NOT NULL)
-RETURNING d.comment_id;
+SELECT d.* FROM issue_decision d
+JOIN ancestors a ON a.id = d.comment_id
+WHERE d.workspace_id = sqlc.arg('workspace_id') AND d.recipient_id = sqlc.arg('recipient_id')
+ORDER BY a.depth ASC
+LIMIT 1;
 
 -- name: AnswerInboxRequestsForComments :many
--- The recipient's open requests for the decisions a reply just answered.
+-- The recipient's open request for the decision a reply just answered.
 UPDATE inbox_item SET request_state = 'answered',
        request_answer = sqlc.arg('answer')::text,
        request_closed_at = now()
@@ -64,15 +65,6 @@ WHERE workspace_id = sqlc.arg('workspace_id')
   AND type = 'mentioned' AND request_state = 'open'
   AND details->>'comment_id' = ANY(sqlc.arg('comment_ids')::text[])
 RETURNING id, recipient_id;
-
--- name: CloseIssueDecisionsInThread :many
--- A resolved thread declines the open decisions asked in it, as it closes
--- their mention requests.
-UPDATE issue_decision d SET state = 'declined', closed_at = now()
-WHERE d.workspace_id = sqlc.arg('workspace_id') AND d.issue_id = sqlc.arg('issue_id')
-  AND d.state = 'open'
-  AND comment_thread_root_id(d.comment_id) = comment_thread_root_id(sqlc.arg('comment_id')::uuid)
-RETURNING d.id;
 
 -- name: DeclineIssueDecisionsForComment :many
 -- "Close without answer" on the recipient's request for the decision's comment.

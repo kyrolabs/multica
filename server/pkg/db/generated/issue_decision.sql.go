@@ -34,7 +34,7 @@ type AnswerInboxRequestsForCommentsRow struct {
 	RecipientID pgtype.UUID `json:"recipient_id"`
 }
 
-// The recipient's open requests for the decisions a reply just answered.
+// The recipient's open request for the decision a reply just answered.
 func (q *Queries) AnswerInboxRequestsForComments(ctx context.Context, arg AnswerInboxRequestsForCommentsParams) ([]AnswerInboxRequestsForCommentsRow, error) {
 	rows, err := q.db.Query(ctx, answerInboxRequestsForComments,
 		arg.Answer,
@@ -106,58 +106,6 @@ func (q *Queries) AnswerIssueDecision(ctx context.Context, arg AnswerIssueDecisi
 	return i, err
 }
 
-const answerIssueDecisionsForReply = `-- name: AnswerIssueDecisionsForReply :many
-WITH RECURSIVE ancestors AS (
-    SELECT c.parent_id AS id, 1 AS depth FROM comment c
-    WHERE c.id = $5::uuid AND c.workspace_id = $2
-    UNION ALL
-    SELECT c.parent_id, a.depth + 1 FROM comment c JOIN ancestors a ON c.id = a.id
-    WHERE c.parent_id IS NOT NULL AND a.depth < 256
-)
-UPDATE issue_decision d SET state = 'answered', answer = $1::text, closed_at = now()
-WHERE d.workspace_id = $2 AND d.issue_id = $3
-  AND d.recipient_id = $4 AND d.state = 'open'
-  AND d.comment_id IN (SELECT a.id FROM ancestors a WHERE a.id IS NOT NULL)
-RETURNING d.comment_id
-`
-
-type AnswerIssueDecisionsForReplyParams struct {
-	Answer      string      `json:"answer"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	RecipientID pgtype.UUID `json:"recipient_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
-}
-
-// A comment by the recipient that replies to a decision's comment, directly or
-// under a reply to it, answers that decision in free text. A sibling decision
-// in the same thread is not an ancestor of the reply, so it stays open.
-func (q *Queries) AnswerIssueDecisionsForReply(ctx context.Context, arg AnswerIssueDecisionsForReplyParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, answerIssueDecisionsForReply,
-		arg.Answer,
-		arg.WorkspaceID,
-		arg.IssueID,
-		arg.RecipientID,
-		arg.CommentID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var comment_id pgtype.UUID
-		if err := rows.Scan(&comment_id); err != nil {
-			return nil, err
-		}
-		items = append(items, comment_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const closeInboxRequestsForComment = `-- name: CloseInboxRequestsForComment :many
 UPDATE inbox_item SET request_state = 'closed', request_closed_at = now()
 WHERE workspace_id = $1
@@ -192,42 +140,6 @@ func (q *Queries) CloseInboxRequestsForComment(ctx context.Context, arg CloseInb
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const closeIssueDecisionsInThread = `-- name: CloseIssueDecisionsInThread :many
-UPDATE issue_decision d SET state = 'declined', closed_at = now()
-WHERE d.workspace_id = $1 AND d.issue_id = $2
-  AND d.state = 'open'
-  AND comment_thread_root_id(d.comment_id) = comment_thread_root_id($3::uuid)
-RETURNING d.id
-`
-
-type CloseIssueDecisionsInThreadParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
-}
-
-// A resolved thread declines the open decisions asked in it, as it closes
-// their mention requests.
-func (q *Queries) CloseIssueDecisionsInThread(ctx context.Context, arg CloseIssueDecisionsInThreadParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, closeIssueDecisionsInThread, arg.WorkspaceID, arg.IssueID, arg.CommentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -543,6 +455,54 @@ func (q *Queries) ListIssueDecisions(ctx context.Context, arg ListIssueDecisions
 		return nil, err
 	}
 	return items, nil
+}
+
+const nearestIssueDecisionForReply = `-- name: NearestIssueDecisionForReply :one
+WITH RECURSIVE ancestors AS (
+    SELECT c.parent_id AS id, 1 AS depth FROM comment c
+    WHERE c.id = $3::uuid AND c.workspace_id = $1
+    UNION ALL
+    SELECT c.parent_id, a.depth + 1 FROM comment c JOIN ancestors a ON c.id = a.id
+    WHERE c.parent_id IS NOT NULL AND a.depth < 256
+)
+SELECT d.id, d.workspace_id, d.issue_id, d.comment_id, d.asker_type, d.asker_id, d.recipient_id, d.question, d.options, d.pick, d.state, d.answer_option, d.answer, d.created_at, d.closed_at FROM issue_decision d
+JOIN ancestors a ON a.id = d.comment_id
+WHERE d.workspace_id = $1 AND d.recipient_id = $2
+ORDER BY a.depth ASC
+LIMIT 1
+`
+
+type NearestIssueDecisionForReplyParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
+}
+
+// The question a reply by recipient_id answers: the decision asked of them
+// whose comment is the reply's nearest ancestor, in any state. A reply under
+// a follow-up question belongs to the follow-up, not to the question above
+// it, even once the follow-up is answered.
+func (q *Queries) NearestIssueDecisionForReply(ctx context.Context, arg NearestIssueDecisionForReplyParams) (IssueDecision, error) {
+	row := q.db.QueryRow(ctx, nearestIssueDecisionForReply, arg.WorkspaceID, arg.RecipientID, arg.CommentID)
+	var i IssueDecision
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.IssueID,
+		&i.CommentID,
+		&i.AskerType,
+		&i.AskerID,
+		&i.RecipientID,
+		&i.Question,
+		&i.Options,
+		&i.Pick,
+		&i.State,
+		&i.AnswerOption,
+		&i.Answer,
+		&i.CreatedAt,
+		&i.ClosedAt,
+	)
+	return i, err
 }
 
 const withdrawIssueDecision = `-- name: WithdrawIssueDecision :one

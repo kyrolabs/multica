@@ -273,6 +273,9 @@ WHERE i.workspace_id = $1
   AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
   AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
       = comment_thread_root_id($3::uuid)
+  AND NOT EXISTS (SELECT 1 FROM issue_decision d
+                  WHERE d.workspace_id = i.workspace_id
+                    AND d.comment_id = NULLIF(i.details->>'comment_id', '')::uuid)
 RETURNING i.id, i.recipient_id
 `
 
@@ -287,7 +290,9 @@ type CloseInboxThreadRequestsRow struct {
 	RecipientID pgtype.UUID `json:"recipient_id"`
 }
 
-// A resolved thread closes every open mention request raised in it.
+// A resolved thread closes every open mention request raised in it, except a
+// structured decision's: anyone, an agent included, can resolve a thread, and
+// only the recipient answers or declines a decision (or the asker withdraws).
 func (q *Queries) CloseInboxThreadRequests(ctx context.Context, arg CloseInboxThreadRequestsParams) ([]CloseInboxThreadRequestsRow, error) {
 	rows, err := q.db.Query(ctx, closeInboxThreadRequests, arg.WorkspaceID, arg.IssueID, arg.CommentID)
 	if err != nil {

@@ -1888,6 +1888,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	var created db.CreateCommentRow
 	var err error
+	// Inbox requests of a structured decision this reply answered (KYRO-86).
+	var settledRequests []db.AnswerInboxRequestsForCommentsRow
 	if len(attachmentIDs) > 0 {
 		// A comment and the attachments it was posted with are one visible
 		// change, and one database outcome. Committing the comment first leaves
@@ -1927,7 +1929,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			created, err = qtx.CreateComment(r.Context(), createParams)
 		}
 		if err == nil {
-			err = afterCommentWrite(r, qtx, created.Comment(), inboxRequest, req.Content)
+			err = afterCommentWrite(r, qtx, created.Comment(), inboxRequest, req.Content, &settledRequests)
 		}
 		if err == nil {
 			var missing pgtype.UUID
@@ -1957,7 +1959,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			}
 			created, err := q.CreateComment(r.Context(), createParams)
 			if err == nil {
-				err = afterCommentWrite(r, q, created.Comment(), inboxRequest, req.Content)
+				err = afterCommentWrite(r, q, created.Comment(), inboxRequest, req.Content, &settledRequests)
 			}
 			return created, err
 		})
@@ -1997,6 +1999,12 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			"item_id":      uuidToString(inboxRequest.ID),
 		})
 	}
+	for _, row := range settledRequests {
+		h.publish(protocol.EventInboxRequestChanged, uuidToString(issue.WorkspaceID), "member", authorID, map[string]any{
+			"recipient_id": uuidToString(row.RecipientID),
+			"item_id":      uuidToString(row.ID),
+		})
+	}
 	h.publish(protocol.EventCommentCreated, uuidToString(issue.WorkspaceID), authorType, authorID, map[string]any{
 		"comment":             resp,
 		"issue_title":         issue.Title,
@@ -2004,8 +2012,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		"issue_assignee_id":   uuidToPtr(issue.AssigneeID),
 		"issue_status":        issue.Status,
 		"issue_revision":      created.IssueRevision,
-		// The reply answered exactly its own request in its transaction.
-		InboxRequestAnswerPayloadKey: inboxRequest != nil,
 	})
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits

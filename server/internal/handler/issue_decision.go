@@ -81,15 +81,63 @@ type commentWriteHook func(ctx context.Context, q *db.Queries, c db.Comment) err
 type commentWriteHookKey struct{}
 
 // afterCommentWrite is CreateComment's in-transaction step after the comment
-// row: the inbox request answer, then the caller's hook, if any.
-func afterCommentWrite(r *http.Request, q *db.Queries, c db.Comment, item *db.InboxItem, content string) error {
+// row: the inbox request answer, the caller's hook, if any, then the
+// structured decision the reply answers. Every write that settles a decision
+// commits with the comment that settles it. settled collects the inbox
+// requests answered here, for their events after commit.
+func afterCommentWrite(r *http.Request, q *db.Queries, c db.Comment, item *db.InboxItem, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
+	*settled = nil
 	if err := answerInboxRequestWith(r.Context(), q, item, content); err != nil {
 		return err
 	}
 	if hook, ok := r.Context().Value(commentWriteHookKey{}).(commentWriteHook); ok {
-		return hook(r.Context(), q, c)
+		if err := hook(r.Context(), q, c); err != nil {
+			return err
+		}
 	}
-	return nil
+	return answerDecisionForReply(r, q, c, content, settled)
+}
+
+// answerDecisionForReply answers, in free text, the open decision a member's
+// reply sits under: the nearest question asked of them above it
+// (NearestIssueDecisionForReply). A reply under a question already answered,
+// declined or withdrawn settles nothing, and neither does a machine
+// credential that resolves to the member, nor any agent.
+func answerDecisionForReply(r *http.Request, q *db.Queries, c db.Comment, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
+	if c.AuthorType != "member" || !c.ParentID.Valid || isMachineCredentialActor(r) {
+		return nil
+	}
+	d, err := q.NearestIssueDecisionForReply(r.Context(), db.NearestIssueDecisionForReplyParams{
+		WorkspaceID: c.WorkspaceID, CommentID: c.ID, RecipientID: c.AuthorID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && d.State != "open") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	answer := inbox.AnswerText(content)
+	if _, err := q.AnswerIssueDecision(r.Context(), db.AnswerIssueDecisionParams{
+		ID: d.ID, WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, Answer: answer,
+	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	rows, err := q.AnswerInboxRequestsForComments(r.Context(), db.AnswerInboxRequestsForCommentsParams{
+		WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, CommentIds: []string{uuidToString(d.CommentID)}, Answer: answer,
+	})
+	*settled = rows
+	return err
+}
+
+// decisionOfRequest is the structured decision an inbox request's comment
+// asks, if any.
+func (h *Handler) decisionOfRequest(r *http.Request, q *db.Queries, item db.InboxItem) (db.IssueDecision, bool) {
+	c, ok := h.requestComment(r, q, item)
+	if !ok {
+		return db.IssueDecision{}, false
+	}
+	d, err := q.GetIssueDecisionByComment(r.Context(), db.GetIssueDecisionByCommentParams{WorkspaceID: item.WorkspaceID, CommentID: c.ID})
+	return d, err == nil
 }
 
 // capturedResponse buffers what CreateComment writes, so a decision endpoint
@@ -256,10 +304,18 @@ func (h *Handler) AskIssueDecision(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if _, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+	member, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
 		UserID: recipientID, WorkspaceID: issue.WorkspaceID,
-	}); err != nil {
+	})
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "recipient_id is not a member of this workspace")
+		return
+	}
+	// A guest sees only the projects shared with them and has no route to the
+	// decision endpoints, so they could never answer. A private project the
+	// recipient is not in fails at delivery, below.
+	if member.Role == "guest" {
+		writeError(w, http.StatusBadRequest, "a guest cannot be asked a decision")
 		return
 	}
 	recipient, err := h.Queries.GetUser(r.Context(), recipientID)
