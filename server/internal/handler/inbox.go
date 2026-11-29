@@ -461,6 +461,10 @@ func (h *Handler) DeleteInboxItem(w http.ResponseWriter, r *http.Request) {
 	if !h.requireIssueIDVisible(w, r, uuidToString(item.WorkspaceID), item.IssueID, http.StatusNotFound, "inbox item not found") {
 		return
 	}
+	if inbox.IsOpenRequest(item) {
+		writeError(w, http.StatusConflict, "an open request is not deleted: answer or close it")
+		return
+	}
 	count, err := h.Queries.DeleteInboxGroup(r.Context(), db.DeleteInboxGroupParams{
 		ID:          item.ID,
 		WorkspaceID: item.WorkspaceID,

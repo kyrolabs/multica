@@ -232,3 +232,31 @@ func TestListInboxKeepsOpenRequestsPastTheUpdateLimit(t *testing.T) {
 		t.Fatalf("request listed = %v, rows = %d; want the request plus %d updates", found, len(items), inbox.ActiveLimit)
 	}
 }
+
+// Deleting an update leaves the issue's open and answered requests; an open
+// request itself is never deleted.
+func TestDeleteKeepsRequests(t *testing.T) {
+	f := newRequestFixture(t)
+	open := f.row(t, "mentioned", "open", true, `{"mention_via":"member"}`)
+	answered := f.row(t, "mentioned", "answered", true, `{"mention_via":"member"}`)
+	update := f.row(t, "new_comment", "", true, "")
+	del := func(id string) *testutil.Response {
+		req := inboxRequest(http.MethodDelete, "/api/inbox/"+id, f.workspaceID)
+		return testutil.Call(t, inboxWorkspaceHandler(testHandler.DeleteInboxItem), withURLParam(req, "id", id))
+	}
+	exists := func(id string) bool {
+		var n int
+		if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM inbox_item WHERE id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	del(update).Want(http.StatusOK)
+	if exists(update) || !exists(open) || !exists(answered) {
+		t.Fatalf("after deleting the update: update=%v open=%v answered=%v", exists(update), exists(open), exists(answered))
+	}
+	del(open).Want(http.StatusConflict)
+	if !exists(open) {
+		t.Fatal("the open request was deleted")
+	}
+}

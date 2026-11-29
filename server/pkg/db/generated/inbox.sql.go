@@ -544,13 +544,18 @@ WITH target AS (
     SELECT selected.id, selected.workspace_id, selected.recipient_type, selected.recipient_id, selected.type, selected.severity, selected.issue_id, selected.title, selected.body, selected.read, selected.archived, selected.created_at, selected.actor_type, selected.actor_id, selected.details, selected.section, selected.snoozed_until, selected.snoozed_at, selected.returned_at, selected.request_state, selected.request_answer, selected.request_closed_at FROM inbox_item selected
     WHERE selected.id = $1 AND selected.workspace_id = $2
       AND selected.recipient_type = 'member' AND selected.recipient_id = $3
+      AND selected.request_state IS DISTINCT FROM 'open'
 )
 DELETE FROM inbox_item item USING target
 WHERE item.workspace_id = target.workspace_id
   AND item.recipient_type = target.recipient_type
   AND item.recipient_id = target.recipient_id
   AND item.archived = target.archived
-  AND (item.id = target.id OR item.issue_id = target.issue_id)
+  AND (item.id = target.id
+       OR (item.issue_id = target.issue_id
+           AND target.request_state IS DISTINCT FROM 'answered'
+           AND item.request_state IS DISTINCT FROM 'open'
+           AND item.request_state IS DISTINCT FROM 'answered'))
 `
 
 type DeleteInboxGroupParams struct {
@@ -561,7 +566,10 @@ type DeleteInboxGroupParams struct {
 
 // A visible inbox row groups notifications on an issue. Remove that group
 // only in the selected view, so older siblings cannot bring the row back and
-// deleting an active row does not erase its archived history.
+// deleting an active row does not erase its archived history. An open or
+// answered request is a row of its own (inbox.OwnRow): deleting an update
+// leaves it, deleting an answered request removes only that row, and an
+// open request is never deleted.
 func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
 	if err != nil {

@@ -121,15 +121,18 @@ export function useInboxItemActions(
       : []),
   ]);
 
-  groups.push([
-    {
-      key: "delete",
-      label: t(($) => $.context_menu.delete),
-      icon: <Trash2 className="h-4 w-4" />,
-      danger: true,
-      onSelect: () => actions.onDelete(item.id),
-    },
-  ]);
+  // Nor deleted: a deleted question would never be answered.
+  if (!locked) {
+    groups.push([
+      {
+        key: "delete",
+        label: t(($) => $.context_menu.delete),
+        icon: <Trash2 className="h-4 w-4" />,
+        danger: true,
+        onSelect: () => actions.onDelete(item.id),
+      },
+    ]);
+  }
 
-  return groups;
+  return groups.filter((group) => group.length > 0);
 }
