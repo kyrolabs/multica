@@ -320,7 +320,7 @@ LEFT JOIN LATERAL (
     WHERE i.issue_id IS NOT NULL AND a.issue_id = i.issue_id
       AND a.workspace_id = i.workspace_id AND a.recipient_type = i.recipient_type
       AND a.recipient_id = i.recipient_id AND a.archived = true
-      AND a.request_state IS DISTINCT FROM 'open' AND a.request_state IS DISTINCT FROM 'answered' 
+      AND a.request_state IS DISTINCT FROM 'open' AND a.request_state IS DISTINCT FROM 'answered'
       AND NULLIF(a.details->>'comment_id', '') IS NOT NULL
     ORDER BY a.created_at DESC, a.id DESC LIMIT 1
 ) anchor ON true
