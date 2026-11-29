@@ -774,7 +774,7 @@ func (h *Handler) ArchiveAllInbox(w http.ResponseWriter, r *http.Request) {
 		"count":        count,
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r.Context(), wsUUID, userID)})
+	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r, wsUUID, userID)})
 }
 
 func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
@@ -807,7 +807,7 @@ func (h *Handler) ArchiveAllReadInbox(w http.ResponseWriter, r *http.Request) {
 		"count":        count,
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r.Context(), wsUUID, userID)})
+	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r, wsUUID, userID)})
 }
 
 func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) {
@@ -846,5 +846,5 @@ func (h *Handler) ArchiveCompletedInbox(w http.ResponseWriter, r *http.Request) 
 		"count":        count,
 	})
 
-	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r.Context(), wsUUID, userID)})
+	writeJSON(w, http.StatusOK, map[string]any{"count": count, "kept": h.openRequestCount(r, wsUUID, userID)})
 }

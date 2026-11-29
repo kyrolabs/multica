@@ -189,3 +189,24 @@ func TestAutomaticArchiveAndTrimKeepOpenRequests(t *testing.T) {
 		t.Fatal("the trim archived an open request")
 	}
 }
+
+// The kept count follows the list: a request in a private project the caller
+// is not a member of is not counted.
+func TestBulkArchiveKeptSkipsHiddenProjects(t *testing.T) {
+	f := newRequestFixture(t)
+	private := dbfx.Project(t, "Private requests", testutil.Cols{"workspace_id": f.workspaceID, "visibility": "private"})
+	hiddenIssue := dbfx.Issue(t, "Hidden issue", testutil.Cols{"workspace_id": f.workspaceID, "project_id": private})
+	f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+	dbfx.Insert(t, "inbox_item", testutil.Cols{
+		"workspace_id": f.workspaceID, "recipient_type": "member", "recipient_id": testUserID,
+		"type": "mentioned", "severity": "info", "issue_id": hiddenIssue, "title": "hidden", "request_state": "open",
+	})
+	var resp struct {
+		Kept int64 `json:"kept"`
+	}
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveAllInbox), inboxRequest(http.MethodPost, "/api/inbox/archive-all", f.workspaceID)).
+		Want(http.StatusOK).JSON(&resp)
+	if resp.Kept != 1 {
+		t.Fatalf("kept = %d, want 1: the private project's request is not visible", resp.Kept)
+	}
+}

@@ -251,22 +251,27 @@ func (q *Queries) CloseInboxThreadRequests(ctx context.Context, arg CloseInboxTh
 }
 
 const countOpenInboxRequests = `-- name: CountOpenInboxRequests :one
-SELECT count(*) FROM inbox_item
-WHERE workspace_id = $1
-  AND recipient_type = 'member' AND recipient_id = $2
-  AND archived = false AND request_state = 'open'
-  AND (snoozed_until IS NULL OR snoozed_until <= now())
+SELECT count(*) FROM inbox_item i
+WHERE i.workspace_id = $1
+  AND i.recipient_type = 'member' AND i.recipient_id = $2
+  AND i.archived = false AND i.request_state = 'open'
+  AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  AND ($3::uuid[] IS NULL OR NOT (COALESCE(
+      (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+      '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
 `
 
 type CountOpenInboxRequestsParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	RecipientID pgtype.UUID `json:"recipient_id"`
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	RecipientID      pgtype.UUID   `json:"recipient_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
 }
 
-// The open requests a bulk archive left in place, and the badge count:
-// snoozed ones are out of the inbox until they come back.
+// The open requests a bulk archive left in place, counted as the list shows
+// them: snoozed ones are out of the inbox until they come back, and rows in
+// projects the caller cannot see (hidden_project_ids) are not counted.
 func (q *Queries) CountOpenInboxRequests(ctx context.Context, arg CountOpenInboxRequestsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countOpenInboxRequests, arg.WorkspaceID, arg.RecipientID)
+	row := q.db.QueryRow(ctx, countOpenInboxRequests, arg.WorkspaceID, arg.RecipientID, arg.HiddenProjectIds)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

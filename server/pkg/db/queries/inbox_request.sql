@@ -66,10 +66,14 @@ WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
 RETURNING *;
 
 -- name: CountOpenInboxRequests :one
--- The open requests a bulk archive left in place, and the badge count:
--- snoozed ones are out of the inbox until they come back.
-SELECT count(*) FROM inbox_item
-WHERE workspace_id = sqlc.arg('workspace_id')
-  AND recipient_type = 'member' AND recipient_id = sqlc.arg('recipient_id')
-  AND archived = false AND request_state = 'open'
-  AND (snoozed_until IS NULL OR snoozed_until <= now());
+-- The open requests a bulk archive left in place, counted as the list shows
+-- them: snoozed ones are out of the inbox until they come back, and rows in
+-- projects the caller cannot see (hidden_project_ids) are not counted.
+SELECT count(*) FROM inbox_item i
+WHERE i.workspace_id = sqlc.arg('workspace_id')
+  AND i.recipient_type = 'member' AND i.recipient_id = sqlc.arg('recipient_id')
+  AND i.archived = false AND i.request_state = 'open'
+  AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
+      (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
+      '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));

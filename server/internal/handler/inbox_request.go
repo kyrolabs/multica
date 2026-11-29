@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -95,9 +94,16 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 
 // openRequestCount is how many open requests a bulk archive left in the
 // caller's inbox. A failed count reports none: the archive itself succeeded.
-func (h *Handler) openRequestCount(ctx context.Context, workspaceID pgtype.UUID, userID string) int64 {
-	n, err := h.Queries.CountOpenInboxRequests(ctx, db.CountOpenInboxRequestsParams{
-		WorkspaceID: workspaceID, RecipientID: parseUUID(userID),
+// Rows in projects the caller cannot see are not counted, as the list leaves
+// them out.
+func (h *Handler) openRequestCount(r *http.Request, workspaceID pgtype.UUID, userID string) int64 {
+	hidden, err := h.hiddenProjects(r, uuidToString(workspaceID))
+	if err != nil {
+		slog.Warn("inbox: resolve project access for the open request count failed", "error", err)
+		return 0
+	}
+	n, err := h.Queries.CountOpenInboxRequests(r.Context(), db.CountOpenInboxRequestsParams{
+		WorkspaceID: workspaceID, RecipientID: parseUUID(userID), HiddenProjectIds: hidden.Param(),
 	})
 	if err != nil {
 		slog.Warn("inbox: count open requests failed", "error", err)
