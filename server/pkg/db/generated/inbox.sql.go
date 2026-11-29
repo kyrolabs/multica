@@ -930,8 +930,14 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   AND ($4::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($4::uuid[])))
-ORDER BY (i.request_state IS NOT DISTINCT FROM 'open') DESC, GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
-LIMIT $5
+  -- open_requests reads only the open requests (true) or only the rest
+  -- (false), so the two are limited apart: the trim never archives an open
+  -- request, and no number of updates may push one out of the list. NULL
+  -- reads both.
+  AND ($5::bool IS NULL
+       OR (i.request_state IS NOT DISTINCT FROM 'open') = $5::bool)
+ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
+LIMIT $6
 `
 
 type ListInboxItemsParams struct {
@@ -939,6 +945,7 @@ type ListInboxItemsParams struct {
 	RecipientType    string        `json:"recipient_type"`
 	RecipientID      pgtype.UUID   `json:"recipient_id"`
 	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+	OpenRequests     pgtype.Bool   `json:"open_requests"`
 	RowLimit         int32         `json:"row_limit"`
 }
 
@@ -978,9 +985,8 @@ type ListInboxItemsRow struct {
 // The issue projections feed the inbox filters. Keep this column list
 // identical to ListArchivedInboxItems: the handler converts one row type into
 // the other.
-// Open requests first, so the row limit never drops one (the trim leaves them
-// in place), then newest first by when the row arrived or came back
-// (returned_at). The
+// Newest first by when the row arrived or came back (returned_at), the order
+// idx_inbox_active_shown keeps. The
 // inbox keeps only its newest rows (inbox.ActiveLimit); inbox.Trimmer archives
 // the rest, and the limit bounds the response until it has.
 func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) ([]ListInboxItemsRow, error) {
@@ -989,6 +995,7 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 		arg.RecipientType,
 		arg.RecipientID,
 		arg.HiddenProjectIds,
+		arg.OpenRequests,
 		arg.RowLimit,
 	)
 	if err != nil {

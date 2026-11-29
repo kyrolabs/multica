@@ -21,12 +21,17 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
   -- how the client tells an issue that came back on its own.
   AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
--- Open requests first, so the row limit never drops one (the trim leaves them
--- in place), then newest first by when the row arrived or came back
--- (returned_at). The
+  -- open_requests reads only the open requests (true) or only the rest
+  -- (false), so the two are limited apart: the trim never archives an open
+  -- request, and no number of updates may push one out of the list. NULL
+  -- reads both.
+  AND (sqlc.narg('open_requests')::bool IS NULL
+       OR (i.request_state IS NOT DISTINCT FROM 'open') = sqlc.narg('open_requests')::bool)
+-- Newest first by when the row arrived or came back (returned_at), the order
+-- idx_inbox_active_shown keeps. The
 -- inbox keeps only its newest rows (inbox.ActiveLimit); inbox.Trimmer archives
 -- the rest, and the limit bounds the response until it has.
-ORDER BY (i.request_state IS NOT DISTINCT FROM 'open') DESC, GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
+ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
 LIMIT sqlc.arg('row_limit');
 
 -- name: ListArchivedInboxItems :many

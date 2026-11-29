@@ -20,6 +20,13 @@ import (
 // recipient collects.
 const ActiveLimit = 2000
 
+// OpenRequestLimit bounds the open requests the list returns, apart from
+// ActiveLimit. Requests close only when answered or closed, so this is a
+// safety bound, not a trim: past it the oldest requests are left out of the
+// list until newer ones close. Raise it, or page the requests, if anyone
+// ever holds this many.
+const OpenRequestLimit = 10000
+
 const (
 	// trimBatchSize bounds the rows one archive statement locks and writes.
 	trimBatchSize = 500

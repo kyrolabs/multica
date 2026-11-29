@@ -250,22 +250,35 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := runInboxRead(r.Context(), h, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
-		return q.ListInboxItems(ctx, db.ListInboxItemsParams{
-			WorkspaceID:      wsUUID,
-			RecipientType:    "member",
-			RecipientID:      parseUUID(userID),
-			HiddenProjectIds: hidden.Param(),
-			RowLimit:         inbox.ActiveLimit,
+	// Open requests and updates are read apart: the inbox limit bounds the
+	// updates, and the trim never archives a request, so no number of updates
+	// can push a request out of the list.
+	list := func(openRequests bool, limit int32) ([]db.ListInboxItemsRow, error) {
+		return runInboxRead(r.Context(), h, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
+			return q.ListInboxItems(ctx, db.ListInboxItemsParams{
+				WorkspaceID:      wsUUID,
+				RecipientType:    "member",
+				RecipientID:      parseUUID(userID),
+				HiddenProjectIds: hidden.Param(),
+				OpenRequests:     pgtype.Bool{Bool: openRequests, Valid: true},
+				RowLimit:         limit,
+			})
 		})
-	})
+	}
+	requests, err := list(true, inbox.OpenRequestLimit)
 	if err != nil {
 		writeInboxReadError(w, err, "failed to list inbox")
 		return
 	}
+	updates, err := list(false, inbox.ActiveLimit)
+	if err != nil {
+		writeInboxReadError(w, err, "failed to list inbox")
+		return
+	}
+	items := append(requests, updates...)
 	// A full page may mean an inbox the trimmer has not reached yet, such as
 	// one that outgrew the limit before it existed and gets no new rows.
-	if len(items) >= inbox.ActiveLimit {
+	if len(updates) >= inbox.ActiveLimit {
 		h.InboxTrimmer.Mark(inbox.Recipient{WorkspaceID: wsUUID, RecipientType: "member", RecipientID: parseUUID(userID)})
 	}
 

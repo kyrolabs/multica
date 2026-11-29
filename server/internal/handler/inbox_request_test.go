@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -208,5 +209,26 @@ func TestBulkArchiveKeptSkipsHiddenProjects(t *testing.T) {
 		Want(http.StatusOK).JSON(&resp)
 	if resp.Kept != 1 {
 		t.Fatalf("kept = %d, want 1: the private project's request is not visible", resp.Kept)
+	}
+}
+
+// Updates fill the inbox limit on their own: an older open request is still listed.
+func TestListInboxKeepsOpenRequestsPastTheUpdateLimit(t *testing.T) {
+	f := newRequestFixture(t)
+	request := f.row(t, "mentioned", "open", true, `{"mention_via":"member"}`)
+	dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - interval '1 day' WHERE id = $1`, request)
+	dbfx.Exec(t, `
+		INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, severity, issue_id, title)
+		SELECT $1, 'member', $2, 'new_comment', 'info', $3, 'update ' || g FROM generate_series(1, $4::int) g`,
+		f.workspaceID, testUserID, f.issueID, inbox.ActiveLimit+1)
+	var items []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), inboxRequest(http.MethodGet, "/api/inbox", f.workspaceID)).
+		Want(http.StatusOK).JSON(&items)
+	found := false
+	for _, item := range items {
+		found = found || item.ID == request
+	}
+	if !found || len(items) != inbox.ActiveLimit+1 {
+		t.Fatalf("request listed = %v, rows = %d; want the request plus %d updates", found, len(items), inbox.ActiveLimit)
 	}
 }
