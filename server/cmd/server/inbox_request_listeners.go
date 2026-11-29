@@ -73,22 +73,29 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 	})
 }
 
-// descriptionMentionText is what a description mention asks: the paragraphs
-// of the description that mention one of mentions, so the row shows the
-// question, as a comment mention's row shows its comment. Paragraphs are
-// separated by a blank line; the whole description when none matches.
-func descriptionMentionText(description string, mentions []mention) string {
-	var parts []string
-	for _, paragraph := range strings.Split(strings.ReplaceAll(description, "\r\n", "\n"), "\n\n") {
-		for _, m := range mentions {
-			if strings.Contains(paragraph, "mention://"+m.Type+"/"+m.ID) {
-				parts = append(parts, strings.TrimSpace(paragraph))
-				break
+// descriptionMentionBody gives each recipient of a description mention what
+// it asks them: the description's paragraphs that name them, else those that
+// mention @all, else the whole description. Paragraphs are separated by a
+// blank line. The row shows it as its question, as a comment mention's row
+// shows its comment.
+func descriptionMentionBody(description string) func(recipientID string) string {
+	paragraphs := strings.Split(strings.ReplaceAll(description, "\r\n", "\n"), "\n\n")
+	pick := func(target string) string {
+		var parts []string
+		for _, p := range paragraphs {
+			if strings.Contains(p, target) {
+				parts = append(parts, strings.TrimSpace(p))
 			}
 		}
+		return strings.Join(parts, "\n\n")
 	}
-	if len(parts) == 0 {
+	return func(recipientID string) string {
+		if body := pick("mention://member/" + recipientID); body != "" {
+			return body
+		}
+		if body := pick("mention://all/"); body != "" {
+			return body
+		}
 		return strings.TrimSpace(description)
 	}
-	return strings.Join(parts, "\n\n")
 }

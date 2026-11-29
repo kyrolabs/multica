@@ -244,34 +244,67 @@ func TestInboxRequest_CloseNoteAndPlainCommentAnswerNothing(t *testing.T) {
 	}
 }
 
-// A mention in the description carries the paragraph that asks, so its row
-// shows the question rather than only "Mentioned".
+// A mention in the description carries the paragraph that asks its
+// recipient, on the issue-created and issue-updated listeners alike, so its
+// row shows the question rather than only "Mentioned".
 func TestInboxRequest_DescriptionMentionCarriesItsParagraph(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
-	email := "request-description@multica.ai"
-	stephane := createNotificationMember(t, email)
-	t.Cleanup(func() { cleanupTestUser(t, email) })
-	issueID := createTestIssue(t, testWorkspaceID, testUserID)
-	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	emailA, emailB := "request-description-a@multica.ai", "request-description-b@multica.ai"
+	alice, bob := createNotificationMember(t, emailA), createNotificationMember(t, emailB)
+	t.Cleanup(func() { cleanupTestUser(t, emailA); cleanupTestUser(t, emailB) })
+	body := func(issueID, recipient string) string {
+		t.Helper()
+		var b, state string
+		if err := testPool.QueryRow(context.Background(), `
+			SELECT COALESCE(body, ''), COALESCE(request_state, '') FROM inbox_item
+			WHERE issue_id = $1 AND recipient_id = $2 AND type = 'mentioned'`, issueID, recipient).Scan(&b, &state); err != nil {
+			t.Fatalf("mention row for %s: %v", recipient, err)
+		}
+		if state != "open" {
+			t.Fatalf("request_state = %q, want open", state)
+		}
+		return b
+	}
+	askAlice := mentionOf(alice) + " can you pick the launch date?"
+	askBob := mentionOf(bob) + " can you review the copy?"
+	description := "Background on the launch.\n\n" + askAlice + "\n\n" + askBob
+	issueResponse := func(issueID string, description *string) handler.IssueResponse {
+		return handler.IssueResponse{ID: issueID, WorkspaceID: testWorkspaceID, Title: "request test", Status: "todo", Description: description}
+	}
 
-	question := mentionOf(stephane) + " can you pick the launch date?"
-	description := "Background on the launch.\n\n" + question
-	member := "member"
-	bus.Publish(events.Event{
-		Type: protocol.EventIssueUpdated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: testUserID,
-		Payload: map[string]any{
-			"issue":               handler.IssueResponse{ID: issueID, WorkspaceID: testWorkspaceID, Title: "request test", Status: "todo", Description: &description, AssigneeType: &member},
-			"description_changed": true,
-		},
+	t.Run("issue created", func(t *testing.T) {
+		issueID := createTestIssue(t, testWorkspaceID, testUserID)
+		t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+		bus.Publish(events.Event{
+			Type: protocol.EventIssueCreated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: testUserID,
+			Payload: map[string]any{"issue": issueResponse(issueID, &description)},
+		})
+		if got := body(issueID, alice); got != askAlice {
+			t.Fatalf("alice's row = %q, want her question", got)
+		}
+		if got := body(issueID, bob); got != askBob {
+			t.Fatalf("bob's row = %q, want his question", got)
+		}
 	})
-	var body, state string
-	if err := testPool.QueryRow(context.Background(), `
-		SELECT COALESCE(body, ''), COALESCE(request_state, '') FROM inbox_item
-		WHERE issue_id = $1 AND recipient_id = $2 AND type = 'mentioned'`, issueID, stephane).Scan(&body, &state); err != nil {
-		t.Fatal(err)
-	}
-	if body != question || state != "open" {
-		t.Fatalf("body=%q state=%q, want the asking paragraph and an open request", body, state)
-	}
+
+	t.Run("issue edited", func(t *testing.T) {
+		issueID := createTestIssue(t, testWorkspaceID, testUserID)
+		t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+		previous := "Background on the launch."
+		bus.Publish(events.Event{
+			Type: protocol.EventIssueUpdated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: testUserID,
+			Payload: map[string]any{
+				"issue":               issueResponse(issueID, &description),
+				"description_changed": true,
+				"prev_description":    &previous,
+			},
+		})
+		if got := body(issueID, alice); got != askAlice {
+			t.Fatalf("alice's row = %q, want her question", got)
+		}
+		if got := body(issueID, bob); got != askBob {
+			t.Fatalf("bob's row = %q, want his question", got)
+		}
+	})
 }

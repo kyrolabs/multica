@@ -787,6 +787,9 @@ func notifyMentionedMembers(
 	body string,
 	skip map[string]bool,
 	details []byte,
+	// bodyFor, when set, is each recipient's own body (a description
+	// mention's paragraph that asks them); nil gives everyone body.
+	bodyFor func(recipientID string) string,
 ) map[string]bool {
 	notified := map[string]bool{}
 	// Collect the set of member IDs to notify, each with how the mention
@@ -840,8 +843,12 @@ func notifyMentionedMembers(
 		if id == e.ActorID || skip[id] {
 			continue
 		}
+		recipientBody := body
+		if bodyFor != nil {
+			recipientBody = bodyFor(id)
+		}
 		_, inserted, err := inbox.Deliver(context.Background(), queries, bus, issueNotification(e, "member", id,
-			e.WorkspaceID, issueID, issueStatus, "mentioned", "info", title, body,
+			e.WorkspaceID, issueID, issueStatus, "mentioned", "info", title, recipientBody,
 			withDetail(details, "mention_via", via[id]), mentionPrefs))
 		if err != nil {
 			slog.Error("mention inbox creation failed", "mentioned_id", id, "error", err)
@@ -894,7 +901,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		if issue.Description != nil && *issue.Description != "" {
 			mentions := parseMentions(*issue.Description)
 			notifyMentionedMembers(bus, queries, e, mentions, issue.ID, issue.Title, issue.Status,
-				issue.Title, "", skip, emptyDetails)
+				issue.Title, "", skip, emptyDetails, descriptionMentionBody(*issue.Description))
 		}
 
 		notifyDelegatedIssueCreated(ctx, queries, bus, issue, e, skip)
@@ -1107,7 +1114,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 					}
 				}
 				notifyMentionedMembers(bus, queries, e, added, issue.ID, issue.Title, issue.Status,
-					issue.Title, descriptionMentionText(*issue.Description, added), skip, emptyDetails)
+					issue.Title, "", skip, emptyDetails, descriptionMentionBody(*issue.Description))
 			}
 		}
 
@@ -1179,7 +1186,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 		if len(mentions) > 0 {
 			skip := map[string]bool{e.ActorID: true}
 			mentioned = notifyMentionedMembers(bus, queries, e, mentions, issueID, issueTitle, issueStatus,
-				issueTitle, commentContent, skip, commentDetails)
+				issueTitle, commentContent, skip, commentDetails, nil)
 		}
 
 		newCommentDetails := commentDetails
