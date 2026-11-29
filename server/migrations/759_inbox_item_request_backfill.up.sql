@@ -53,13 +53,15 @@ WHERE i.request_state IS NULL
 
 -- A description mention was written with an empty body. Give the open ones
 -- the description's paragraphs that name their recipient, so the row shows
--- the question, as rows written from now on do.
+-- the question, as rows written from now on do. Paragraphs split on a line
+-- break and a blank line that may hold spaces, the rule the listener and the
+-- answer card use.
 UPDATE inbox_item i SET body = asked.text
 FROM (
     SELECT m.id, string_agg(btrim(paragraph), E'\n\n') AS text
     FROM inbox_item m
     JOIN issue iss ON iss.id = m.issue_id,
-         regexp_split_to_table(COALESCE(iss.description, ''), E'\r?\n\r?\n') AS paragraph
+         regexp_split_to_table(COALESCE(iss.description, ''), '\n\s*\n') AS paragraph
     WHERE m.type = 'mentioned' AND m.request_state = 'open'
       AND NULLIF(m.details->>'comment_id', '') IS NULL
       AND COALESCE(m.body, '') = ''

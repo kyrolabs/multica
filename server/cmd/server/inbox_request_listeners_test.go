@@ -268,7 +268,8 @@ func TestInboxRequest_DescriptionMentionCarriesItsParagraph(t *testing.T) {
 	}
 	askAlice := mentionOf(alice) + " can you pick the launch date?"
 	askBob := mentionOf(bob) + " can you review the copy?"
-	description := "Background on the launch.\n\n" + askAlice + "\n\n" + askBob
+	// The blank line between the two questions holds spaces: still a paragraph break.
+	description := "Background on the launch.\n\n" + askAlice + "\n  \n" + askBob
 	issueResponse := func(issueID string, description *string) handler.IssueResponse {
 		return handler.IssueResponse{ID: issueID, WorkspaceID: testWorkspaceID, Title: "request test", Status: "todo", Description: description}
 	}

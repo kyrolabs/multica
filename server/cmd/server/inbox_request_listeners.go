@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"regexp"
 	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
@@ -73,13 +74,17 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 	})
 }
 
+// paragraphBreak separates a description's paragraphs: a line break, then a
+// blank line that may hold spaces or tabs. The answer card splits on the same
+// rule (\n\s*\n), and so does migration 759.
+var paragraphBreak = regexp.MustCompile(`\n\s*\n`)
+
 // descriptionMentionBody gives each recipient of a description mention what
-// it asks them: the description's paragraphs that name them, else those that
-// mention @all, else the whole description. Paragraphs are separated by a
-// blank line. The row shows it as its question, as a comment mention's row
-// shows its comment.
+// it asks them: the description's paragraphs (split by paragraphBreak) that
+// name them, else those that mention @all, else the whole description. The
+// row shows it as its question, as a comment mention's row shows its comment.
 func descriptionMentionBody(description string) func(recipientID string) string {
-	paragraphs := strings.Split(strings.ReplaceAll(description, "\r\n", "\n"), "\n\n")
+	paragraphs := paragraphBreak.Split(description, -1)
 	pick := func(target string) string {
 		var parts []string
 		for _, p := range paragraphs {

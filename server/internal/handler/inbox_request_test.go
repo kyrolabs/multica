@@ -400,7 +400,7 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 	supersededAssignment := legacy(f.issueID, "issue_assigned", `{}`, true)
 	dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - interval '3 hours' WHERE id = $1`, supersededAssignment)
 	question := "[@me](mention://member/" + me + ") can you pick the launch date?"
-	dbfx.Exec(t, `UPDATE issue SET description = $2 WHERE id = $1`, f.issueID, "Background.\n\n"+question)
+	dbfx.Exec(t, `UPDATE issue SET description = $2 WHERE id = $1`, f.issueID, "Background.\n  \n"+question)
 	asked := comment(f.issueID, nil, uuid.NewString())
 	answeredQ := comment(f.issueID, nil, uuid.NewString())
 	comment(f.issueID, answeredQ, me)
