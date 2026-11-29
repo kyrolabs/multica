@@ -256,5 +256,16 @@
     "filtered_remaining_other": "インボックスに他の通知が {{count}} 件あります",
     "clear_and_continue": "フィルターを解除して続ける",
     "undo_item": "{{label}} を元に戻す"
+  },
+  "request": {
+    "title": "回答が必要です",
+    "assigned": "あなたに割り当てられました",
+    "reply_placeholder": "スレッドに返信",
+    "send": "送信",
+    "close": "回答せずに閉じる",
+    "closed": "回答せずに閉じました",
+    "reply_failed": "返信を送信できませんでした",
+    "close_failed": "リクエストを閉じられませんでした",
+    "answered": "回答済み: {{answer}}"
   }
 }

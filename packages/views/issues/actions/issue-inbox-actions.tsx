@@ -17,6 +17,7 @@ import {
 import type { InboxItem } from "@multica/core/types";
 import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
 import { nextInboxRow } from "@multica/core/inbox/open-row";
+import { isOpenRequest } from "@multica/core/inbox/requests";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
 import { InboxArchiveButton, InboxBar, InboxBarButton, InboxBarStatus, InboxOpenBar } from "../../inbox/components/inbox-bar";
@@ -101,7 +102,7 @@ export function IssueInboxBar({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
 
   const archiveItem = () => {
-    if (!item) return;
+    if (!item || isOpenRequest(item)) return;
     archiveWithUndo(item.id, issueId);
     leave(issueId, next, {
       kind: "archived",
@@ -254,7 +255,8 @@ export function IssueInboxBar({
         side="top"
         trigger={<InboxBarButton icon={<AlarmClock />} label={t(($) => $.snooze.action)} shortcut="snoozeInboxItem" />}
       />
-      <InboxArchiveButton onClick={archiveItem} />
+      {/* An open request is never archived: the card above the issue answers or closes it. */}
+      {!isOpenRequest(item) && <InboxArchiveButton onClick={archiveItem} />}
       <InboxMoreMenu
         issueId={issueId}
         userId={item.recipient_id}

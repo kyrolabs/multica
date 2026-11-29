@@ -67,8 +67,7 @@ function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
     issue_priority: "none",
     read: true,
     archived: false,
-    // The live list opens on "Needs you": open requests.
-    request_state: "open",
+    request_state: null,
     created_at: "2026-11-10T08:00:00Z",
     details: null,
     ...overrides,
@@ -101,7 +100,8 @@ function setup({
     replace: vi.fn(),
     back: vi.fn(),
     pathname: "/acme/inbox",
-    searchParams: new URLSearchParams({ issue: issueId }),
+    // Updates: these rows report activity; an open request has no Archive.
+    searchParams: new URLSearchParams({ view: "updates", issue: issueId }),
     hash: "",
     getShareableUrl: (path) => path,
   };
@@ -342,7 +342,7 @@ describe("IssueInboxBar", () => {
     fireEvent.keyDown(document, { key: "h", code: "KeyH" });
     fireEvent.click(await screen.findByRole("menuitem", { name: /^1 hour/ }));
     expect(state.snooze).toHaveBeenCalledWith({ id: "n-1", until: expect.any(Date) });
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
   });
 
   it("shows when a snoozed issue comes back, and brings it back with the shortcut", () => {
@@ -419,7 +419,7 @@ describe("IssueInboxBar", () => {
 
     expect(await screen.findByText("Done · Returns to Inbox on new activity")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
   });
 
   it("moves on with E rather than archiving again", async () => {
@@ -428,7 +428,7 @@ describe("IssueInboxBar", () => {
 
     await screen.findByText("Archived");
     fireEvent.keyDown(document, { key: "e", code: "KeyE" });
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
     expect(state.archiveInbox).not.toHaveBeenCalled();
   });
 
@@ -447,7 +447,7 @@ describe("IssueInboxBar", () => {
   it("archives and moves on to the next notification", async () => {
     const nav = setup();
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
     await waitFor(() => expect(state.archiveInbox).toHaveBeenCalledWith("n-1"));
   });
 
@@ -527,7 +527,7 @@ describe("IssueInboxBar", () => {
       ],
     });
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-3");
   });
 
   it("leaves the issue's status to its own control", () => {
@@ -558,7 +558,7 @@ describe("IssueInboxBar", () => {
     expect(state.unsubscribeArchive).toHaveBeenCalledWith({ id: "n-1", issueId: "issue-1", scope: "issue" });
     await act(async () => {});
     expect(state.archiveInbox).not.toHaveBeenCalled();
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
   });
 
   it("still only archives with E there", async () => {
@@ -665,7 +665,7 @@ describe("IssueInboxBar once an action is undone", () => {
   it("keeps the group up while handing off to the next notification", async () => {
     const nav = setup();
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
     expect(useInboxSelectionStore.getState().transitionByWorkspace.ws).toMatchObject({
       targetKey: "issue-2",
       direction: "next",
@@ -709,7 +709,7 @@ describe("IssueInboxBar once an action is undone", () => {
     expect(nav.push).not.toHaveBeenCalled();
 
     fireEvent.keyDown(document, { key: "e", code: "KeyE" });
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-2");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-2");
   });
 
   it("shows fallback agent-triggered copy before the agent snapshot updates", async () => {

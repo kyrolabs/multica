@@ -266,5 +266,16 @@
     "filtered_remaining_other": "{{count}} autres notifications dans votre boîte de réception",
     "clear_and_continue": "Effacer les filtres et continuer",
     "undo_item": "Annuler {{label}}"
+  },
+  "request": {
+    "title": "Attend votre réponse",
+    "assigned": "Assigné à vous",
+    "reply_placeholder": "Répondre dans le fil",
+    "send": "Envoyer",
+    "close": "Clore sans réponse",
+    "closed": "Clos sans réponse",
+    "reply_failed": "Impossible d’envoyer la réponse",
+    "close_failed": "Impossible de clore la demande",
+    "answered": "Répondu : {{answer}}"
   }
 }

@@ -44,7 +44,13 @@ import { isOpenRequest } from "@multica/core/inbox/requests";
 import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
-import { getInboxDisplayTitle, getInboxMentionLine, inboxRowHref, isAutopilotQuotaNotice } from "../../inbox/components/inbox-display";
+import {
+  getInboxDisplayTitle,
+  getInboxMentionLine,
+  getInboxRequestAnswer,
+  inboxRowHref,
+  isAutopilotQuotaNotice,
+} from "../../inbox/components/inbox-display";
 import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
 import {
   inboxTabFromParam,
@@ -988,8 +994,11 @@ const InboxRow = memo(function InboxRow({
   // the question is the reason the row exists. The full row shows it below.
   // A full row whose second line holds a status (back from a snooze, or kept in
   // place after leaving the Inbox) moves the question up too.
+  const answer = getInboxRequestAnswer(item);
   const rowText =
-    ((compact || returned || kept) && item.type === "mentioned" && getInboxMentionLine(item)) || title;
+    (answer && t(($) => $.request.answered, { answer })) ||
+    ((compact || returned || kept) && item.type === "mentioned" && getInboxMentionLine(item)) ||
+    title;
   const at = new Date(inboxRowTime(item)).toISOString();
   // Hidden while the row's buttons stand in its place.
   const yields = cn(
@@ -1228,7 +1237,7 @@ const InboxRow = memo(function InboxRow({
           }
         />
       )}
-      {!settled && (
+      {!settled && !isOpenRequest(item) && (
         <TooltipHint label={archiveLabel}>
           <button
             type="button"
@@ -1584,7 +1593,9 @@ function ArchivedSectionRow({
   const Icon = INBOX_TYPE_ICONS[inboxTypeGroup(item.type)];
   const title = inboxRowTitle(item, typeLabels);
   // One line, like the compact row: a mention shows its question.
-  const rowText = (item.type === "mentioned" && getInboxMentionLine(item)) || title;
+  const answer = getInboxRequestAnswer(item);
+  const rowText =
+    (answer && t(($) => $.request.answered, { answer })) || (item.type === "mentioned" && getInboxMentionLine(item)) || title;
   const status = item.issue_status;
   const restoreLabel = t(($) => $.detail.restore);
   const requestLanding = useInboxSelectionStore((s) => s.requestLanding);

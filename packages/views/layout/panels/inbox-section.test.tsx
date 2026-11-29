@@ -441,19 +441,25 @@ describe("InboxSection", () => {
   });
 
   it("archives a row from its hover button", () => {
-    renderSection([item({ id: "n1", issue_id: "issue-a", title: "Commented" })]);
+    renderSection([item({ id: "n1", issue_id: "issue-a", title: "Commented", request_state: null })], null, "/acme/inbox?view=updates");
     fireEvent.click(within(rows()[0]!).getByRole("button", { name: "Archive" }));
     expect(state.archive).toHaveBeenCalledWith("n1");
+  });
+
+  it("offers no Archive on an open request: it stays until answered", () => {
+    renderSection([item({ id: "n1", issue_id: "issue-a", title: "Asked" })]);
+    expect(within(rows()[0]!).queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
   it("opens the next row once the open one is archived from its row, and stays put for any other", () => {
     const { nav } = renderSection(
       [
-        item({ id: "n1", issue_id: "issue-a", title: "Open one" }),
-        item({ id: "n2", issue_id: "issue-b", title: "Next one", created_at: "2026-11-09T08:00:00Z" }),
-        item({ id: "n3", issue_id: "issue-c", title: "Last one", created_at: "2026-11-08T08:00:00Z" }),
+        item({ id: "n1", issue_id: "issue-a", title: "Open one", request_state: null }),
+        item({ id: "n2", issue_id: "issue-b", title: "Next one", request_state: null, created_at: "2026-11-09T08:00:00Z" }),
+        item({ id: "n3", issue_id: "issue-c", title: "Last one", request_state: null, created_at: "2026-11-08T08:00:00Z" }),
       ],
       "issue-a",
+      "/acme/inbox?view=updates&issue=issue-a",
     );
     fireEvent.click(within(rows()[2]!).getByRole("button", { name: "Archive" }));
     expect(state.archive).toHaveBeenCalledWith("n3");
@@ -461,7 +467,7 @@ describe("InboxSection", () => {
 
     fireEvent.click(within(rows()[0]!).getByRole("button", { name: "Archive" }));
     expect(state.archive).toHaveBeenCalledWith("n1");
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-b");
     expect(useInboxSelectionStore.getState().leftRowKeyByWorkspace["ws-1"]).toBe("issue-a");
   });
 

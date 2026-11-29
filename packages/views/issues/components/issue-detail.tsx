@@ -1106,6 +1106,8 @@ export interface IssueDetailInboxHost {
   bar: (issueActions: ReactNode) => ReactNode;
   /** The open notification, so a cold load shows its identifier at once. */
   item?: InboxItem;
+  /** Shown above the issue: the open requests waiting for the viewer's answer. */
+  card?: ReactNode;
 }
 
 interface IssueDetailProps {
@@ -3949,6 +3951,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 : "animate-inbox-enter-prev"),
           )}
         >
+          {inbox?.card}
           <IssueDuplicateBanner
             issue={issue}
             onUnmark={() =>

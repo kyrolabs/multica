@@ -93,6 +93,7 @@ import { PanelHeader } from "../../layout/panel-nav";
 import { InboxArchiveAllDialog } from "./inbox-archive-all-dialog";
 import { InboxDeleteDialog } from "./inbox-delete-dialog";
 import { useTimeAgo } from "./inbox-list-item";
+import { InboxRequestCards } from "./inbox-request-card";
 import { InboxList } from "./inbox-list";
 import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
@@ -283,11 +284,13 @@ export function InboxPage() {
   // action takes it out of the live list (`keepOpenInboxRow`). On desktop
   // that list is the Work panel section's; a phone keeps it in the page's own.
   const sectionList = useFilteredInboxRows(wsId, selectedKey || null, opensAnyLiveRow, split);
+  const allActiveRows = useMemo(() => allItems.filter((item) => !item.archived), [allItems]);
   const pageList = useKeptOpenInboxRow(
     wsId,
     INBOX_PAGE_LIST,
     filteredItems,
-    activeRows,
+    // The whole live Inbox, as in useFilteredInboxRows: an answered request moved tabs, it was not archived.
+    allActiveRows,
     selectedKey || null,
     effectiveFilters,
     isCompact && isLiveTab,
@@ -618,14 +621,20 @@ export function InboxPage() {
   // not the deferred detail, which renders only after the read has landed.
   const [landing, setLanding] = useState<{ key: string; token: number; commentId: string | undefined } | null>(null);
   if (selected && (landing?.key !== selectedKey || landing.token !== highlightRequestToken)) {
-    setLanding({ key: selectedKey, token: highlightRequestToken, commentId: selected.details?.comment_id ?? undefined });
+    // An open request opens at the top, on its answer card, which quotes the question.
+    const commentId = isOpenRequest(selected) ? undefined : (selected.details?.comment_id ?? undefined);
+    setLanding({ key: selectedKey, token: highlightRequestToken, commentId });
   } else if (landing && !selectedKey && !detailKey) {
     // Back on the list: opening the row again chooses afresh.
     setLanding(null);
   }
-  const detailItemKey = detailItem ? (detailItem.issue_id ?? detailItem.id) : null;
+  const detailItemKey = detailItem ? inboxRowKey(detailItem) : null;
   const landingCommentId =
-    landing?.key === detailItemKey ? landing.commentId : (detailItem?.details?.comment_id ?? undefined);
+    landing?.key === detailItemKey
+      ? landing.commentId
+      : detailItem && !isOpenRequest(detailItem)
+        ? (detailItem.details?.comment_id ?? undefined)
+        : undefined;
 
   const handleMarkRead = (id: string) => {
     // Reading it back explicitly cancels an earlier park on the same row.
@@ -1107,6 +1116,7 @@ export function InboxPage() {
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: isLiveTab ? (detailItem ?? undefined) : undefined,
+    card: isLiveTab ? <InboxRequestCards wsId={wsId} issueId={issueId} /> : undefined,
     bar: (issueActions) =>
       isArchivedView && detailItem ? (
         <InboxArchivedBar

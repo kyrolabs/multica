@@ -496,3 +496,16 @@ export function useUnsnoozeInbox() {
     },
   });
 }
+
+/**
+ * "Close without answer" on an open request. The server closes it and leaves
+ * a short note in its thread; the request then leaves "Needs you".
+ */
+export function useCloseInboxRequest() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: (id: string) => api.closeInboxRequest(id),
+    onSettled: () => refreshInboxAfterWrite(qc, wsId),
+  });
+}

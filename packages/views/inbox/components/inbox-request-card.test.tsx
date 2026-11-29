@@ -1,0 +1,97 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setApiInstance } from "@multica/core/api";
+import type { ApiClient } from "@multica/core/api/client";
+import { I18nProvider } from "@multica/core/i18n/react";
+import { inboxListOptions } from "@multica/core/inbox/queries";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
+import type { InboxItem } from "@multica/core/types";
+import { getTestResources } from "../../test/i18n";
+import { InboxRequestCards } from "./inbox-request-card";
+
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+vi.mock("@multica/core/workspace/hooks", () => ({
+  useActorName: () => ({ getActorName: () => "Chief of Staff", getActorAvatarUrl: () => null, getActorInitials: () => "CS" }),
+}));
+vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
+
+const api = {
+  createComment: vi.fn(async () => ({ id: "reply-1", author_type: "member", author_id: "me", content: "Approve", created_at: "", updated_at: "" })),
+  closeInboxRequest: vi.fn(async (id: string) => ({ id })),
+  listInbox: vi.fn(async () => []),
+  getInboxUnreadSummary: vi.fn(async () => []),
+};
+
+function item(overrides: Partial<InboxItem>): InboxItem {
+  return {
+    id: "req-1", workspace_id: "ws", recipient_type: "member", recipient_id: "me",
+    actor_type: "agent", actor_id: "agent-1", type: "mentioned", severity: "info",
+    issue_id: "issue-1", title: "Campaign", body: "[@S](mention://member/me) KYRO-57: approve the text?",
+    issue_status: "todo", read: true, archived: false, created_at: "2026-11-29T08:00:00Z",
+    details: { comment_id: "question-1", mention_via: "member" }, request_state: "open",
+    ...overrides,
+  };
+}
+
+function renderCards(items: InboxItem[]) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  qc.setQueryData(inboxListOptions("ws").queryKey, items);
+  return render(
+    <I18nProvider locale="en" resources={getTestResources()}>
+      <QueryClientProvider client={qc}>
+        <WorkspaceSlugProvider slug="acme">
+          <InboxRequestCards wsId="ws" issueId="issue-1" />
+        </WorkspaceSlugProvider>
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+}
+
+beforeEach(() => setApiInstance(api as unknown as ApiClient));
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+describe("InboxRequestCards", () => {
+  it("shows each open request with its question and who asked, and nothing for the rest", () => {
+    renderCards([
+      item({}),
+      item({ id: "answered", request_state: "answered", body: "old question" }),
+      item({ id: "update", type: "new_comment", request_state: null, body: "a report" }),
+    ]);
+    expect(screen.getAllByRole("region", { name: "Needs your answer" })).toHaveLength(1);
+    expect(screen.getByText("@S KYRO-57: approve the text?")).toBeInTheDocument();
+    expect(screen.getByText(/Chief of Staff/)).toBeInTheDocument();
+    expect(screen.queryByText("old question")).toBeNull();
+  });
+
+  it("posts the reply in the question's thread", async () => {
+    renderCards([item({})]);
+    fireEvent.change(screen.getByLabelText("Reply in the thread"), { target: { value: "Approve" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(api.createComment).toHaveBeenCalled());
+    const [issueId, content, , parentId] = api.createComment.mock.calls[0] as unknown as [string, string, unknown, string];
+    expect([issueId, content, parentId]).toEqual(["issue-1", "Approve", "question-1"]);
+  });
+
+  it("closes the request without an answer", async () => {
+    renderCards([item({})]);
+    fireEvent.click(screen.getByRole("button", { name: "Close without answer" }));
+    await waitFor(() => expect(api.closeInboxRequest).toHaveBeenCalledWith("req-1"));
+  });
+
+  it("offers no reply box for an assignment, only snooze and close", () => {
+    renderCards([item({ type: "issue_assigned", details: {} })]);
+    expect(screen.getByText("Assigned to you")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reply in the thread")).toBeNull();
+    expect(screen.getByRole("button", { name: "Close without answer" })).toBeInTheDocument();
+  });
+
+  it("renders nothing once the issue has no open request", () => {
+    const { container } = renderCards([item({ request_state: "closed" })]);
+    expect(container).toBeEmptyDOMElement();
+  });
+});

@@ -266,5 +266,16 @@
     "filtered_remaining_other": "{{count}} other notifications in your inbox",
     "clear_and_continue": "Clear filters and continue",
     "undo_item": "Undo {{label}}"
+  },
+  "request": {
+    "title": "Needs your answer",
+    "assigned": "Assigned to you",
+    "reply_placeholder": "Reply in the thread",
+    "send": "Send",
+    "close": "Close without answer",
+    "closed": "Closed without an answer",
+    "reply_failed": "Couldn't send the reply",
+    "close_failed": "Couldn't close the request",
+    "answered": "Answered: {{answer}}"
   }
 }

@@ -266,5 +266,16 @@
     "filtered_remaining_other": "Hay {{count}} otras notificaciones en tu bandeja",
     "clear_and_continue": "Limpiar filtros y continuar",
     "undo_item": "Deshacer {{label}}"
+  },
+  "request": {
+    "title": "Espera tu respuesta",
+    "assigned": "Asignado a ti",
+    "reply_placeholder": "Responder en el hilo",
+    "send": "Enviar",
+    "close": "Cerrar sin responder",
+    "closed": "Cerrado sin respuesta",
+    "reply_failed": "No se pudo enviar la respuesta",
+    "close_failed": "No se pudo cerrar la solicitud",
+    "answered": "Respondido: {{answer}}"
   }
 }

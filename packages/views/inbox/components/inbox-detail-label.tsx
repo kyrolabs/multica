@@ -6,7 +6,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import type { InboxItem, InboxItemType, IssueStatus, IssuePriority } from "@multica/core/types";
-import { getInboxMentionLine, getQuickCreateOutcomeDetail } from "./inbox-display";
+import { getInboxMentionLine, getInboxRequestAnswer, getQuickCreateOutcomeDetail } from "./inbox-display";
 import { useLocale, useT } from "../../i18n";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { priorityLabel } from "../../issues/utils/priority-label";
@@ -75,6 +75,8 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(item.workspace_id);
   const statusLabelOf = useStatusLabel(item.workspace_id);
   const details = item.details ?? {};
+  const answer = getInboxRequestAnswer(item);
+  if (answer) return <span>{t(($) => $.request.answered, { answer })}</span>;
 
   switch (item.type) {
     case "status_changed": {

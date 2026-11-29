@@ -286,5 +286,16 @@
     "filtered_remaining_other": "Во входящих осталось ещё {{count}} уведомлений",
     "clear_and_continue": "Сбросить фильтры и продолжить",
     "undo_item": "Отменить {{label}}"
+  },
+  "request": {
+    "title": "Ждёт вашего ответа",
+    "assigned": "Назначено вам",
+    "reply_placeholder": "Ответить в ветке",
+    "send": "Отправить",
+    "close": "Закрыть без ответа",
+    "closed": "Закрыто без ответа",
+    "reply_failed": "Не удалось отправить ответ",
+    "close_failed": "Не удалось закрыть запрос",
+    "answered": "Ответ: {{answer}}"
   }
 }

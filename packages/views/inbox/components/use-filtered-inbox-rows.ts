@@ -67,10 +67,8 @@ export function useFilteredInboxRows(
   const stored = useInboxFilters(wsId);
   // Every notification of the split, not one per issue: the notification
   // filters match any notification of an issue.
-  const notifications = useMemo(
-    () => raw.filter((item) => !item.archived && matchesInboxSplit(item, split)),
-    [raw, split],
-  );
+  const active = useMemo(() => raw.filter((item) => !item.archived), [raw]);
+  const notifications = useMemo(() => active.filter((item) => matchesInboxSplit(item, split)), [active, split]);
   const priorityFilterSupport = inboxPriorityFilterSupport(raw);
   const issueFieldsSupport = inboxIssueFieldsSupport(raw);
   const filters = useMemo(
@@ -98,7 +96,9 @@ export function useFilteredInboxRows(
     wsId,
     split === "requests" ? INBOX_SECTION_LIST : `${INBOX_SECTION_LIST}:${split}`,
     filtered,
-    notifications,
+    // The whole live Inbox: a request answered while open moved to Updates,
+    // it did not leave the Inbox, so it stays in place like a filtered row.
+    active,
     openKey,
     filters,
     enabled,

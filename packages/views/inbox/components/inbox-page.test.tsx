@@ -342,10 +342,11 @@ describe("InboxPage", () => {
   it("chooses a fresh anchor after returning to the list and reopening the same issue", () => {
     reset();
     layout.width = PHONE;
-    searchParams = new URLSearchParams("issue=issue-1");
+    // Rows that report activity, on Updates: an open request opens on its card instead.
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [
-      item({ id: "n1", read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
-      item({ id: "n2", read: false, created_at: "2026-11-15T08:02:00Z", details: { comment_id: "c2" } }),
+      item({ id: "n1", request_state: null, read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
+      item({ id: "n2", request_state: null, read: false, created_at: "2026-11-15T08:02:00Z", details: { comment_id: "c2" } }),
     ];
     markReadMutate.mockImplementation(() => {
       listData.active = listData.active.map((current) => ({ ...current, read: true }));
@@ -354,21 +355,31 @@ describe("InboxPage", () => {
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBe("c1");
     rerender(<InboxPage />);
     // Back on the list: the system back gesture, or the nav sheet's link to it.
-    searchParams = new URLSearchParams();
+    searchParams = new URLSearchParams("view=updates");
     rerender(<InboxPage />);
     expect(screen.queryByTestId("issue-detail")).toBeNull();
     fireEvent.click(screen.getByTestId("row"));
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBe("c2");
   });
 
-  it("keeps the selected landing when opening the phone inbox auto-marks the issue read", () => {
+  it("opens an open request at the top, on its answer card, not at its comment", () => {
     reset();
     layout.width = PHONE;
     searchParams = new URLSearchParams("issue=issue-1");
+    listData.active = [item({ id: "ask", type: "mentioned", details: { comment_id: "question" } })];
+    render(<InboxPage />);
+    expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
+  });
+
+  it("keeps the selected landing when opening the phone inbox auto-marks the issue read", () => {
+    reset();
+    layout.width = PHONE;
+    // Rows that report activity, on Updates: an open request opens on its card instead.
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [
-      item({ id: "n1", read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
-      item({ id: "n2", read: false, created_at: "2026-11-15T08:01:00Z", details: { comment_id: "c2" } }),
-      item({ id: "n3", read: false, created_at: "2026-11-15T08:02:00Z", details: { comment_id: "c3" } }),
+      item({ id: "n1", request_state: null, read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
+      item({ id: "n2", request_state: null, read: false, created_at: "2026-11-15T08:01:00Z", details: { comment_id: "c2" } }),
+      item({ id: "n3", request_state: null, read: false, created_at: "2026-11-15T08:02:00Z", details: { comment_id: "c3" } }),
     ];
     markReadMutate.mockImplementation(() => {
       listData.active = listData.active.map((current) => ({ ...current, read: true }));
@@ -385,8 +396,8 @@ describe("InboxPage", () => {
     layout.width = DESKTOP;
     searchParams = new URLSearchParams("view=archived&issue=issue-1");
     listData.archived = [
-      item({ id: "n1", archived: true, read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
-      item({ id: "n2", archived: true, read: false, created_at: "2026-11-15T08:02:00Z", details: { comment_id: "c2" } }),
+      item({ id: "n1", archived: true, request_state: null, read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
+      item({ id: "n2", archived: true, request_state: null, read: false, created_at: "2026-11-15T08:02:00Z", details: { comment_id: "c2" } }),
     ];
     markReadMutate.mockImplementation(() => {
       listData.archived = listData.archived.map((current) => ({ ...current, read: true }));
@@ -754,8 +765,8 @@ describe("InboxPage", () => {
   it("opens a deep-linked archive group outside the loaded pages with its comment anchor", () => {
     reset();
     searchParams = new URLSearchParams("view=archived&issue=old-issue");
-    listData.archived = [item({ id: "recent", archived: true })];
-    listData.lookup = [item({ id: "older", issue_id: "old-issue", archived: true, details: { comment_id: "old-comment" } })];
+    listData.archived = [item({ id: "recent", archived: true, request_state: null })];
+    listData.lookup = [item({ id: "older", issue_id: "old-issue", archived: true, request_state: null, details: { comment_id: "old-comment" } })];
     render(<InboxPage />);
     expect(replace).not.toHaveBeenCalled();
     expect(issueDetailProps.at(-1)).toMatchObject({ issueId: "old-issue", highlightCommentId: "old-comment" });
@@ -766,7 +777,7 @@ describe("InboxPage", () => {
     function setupLookup() {
       reset();
       searchParams = new URLSearchParams("view=archived&issue=old-issue");
-      listData.archived = [item({ id: "recent", issue_id: "recent-issue", archived: true })];
+      listData.archived = [item({ id: "recent", issue_id: "recent-issue", archived: true, request_state: null })];
       listData.lookup = [];
     }
 
@@ -779,7 +790,7 @@ describe("InboxPage", () => {
       expect(issueDetailProps).toHaveLength(0);
 
       lookupState.isLoading = false;
-      listData.lookup = [item({ id: "older", issue_id: "old-issue", archived: true })];
+      listData.lookup = [item({ id: "older", issue_id: "old-issue", archived: true, request_state: null })];
       rerender(<InboxPage />);
       expect(issueDetailProps.at(-1)).toMatchObject({ issueId: "old-issue" });
       expect(replace).not.toHaveBeenCalled();

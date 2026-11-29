@@ -1,5 +1,6 @@
 "use client";
 
+import { isOpenRequest } from "@multica/core/inbox/requests";
 import { Archive, ArchiveRestore, BellOff, Check, CircleDot, ExternalLink, Trash2 } from "@multica/ui/icons";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
@@ -93,8 +94,10 @@ export function useInboxItemActions(
     ]);
   }
 
+  // An open request is never archived: it stays until it is answered or closed.
+  const locked = !isArchivedView && isOpenRequest(item);
   groups.push([
-    {
+    ...(locked ? [] : [{
       key: "archive-toggle",
       label: isArchivedView
         ? t(($) => $.context_menu.unarchive)
@@ -105,8 +108,8 @@ export function useInboxItemActions(
         <Archive className="h-4 w-4" />
       ),
       onSelect: () => actions.onAction(item.id),
-    },
-    ...(!isArchivedView && actions.onUnsubscribeArchive && actions.canUnsubscribe?.(item)
+    }]),
+    ...(!locked && !isArchivedView && actions.onUnsubscribeArchive && actions.canUnsubscribe?.(item)
       ? [
           {
             key: "unsubscribe-archive",

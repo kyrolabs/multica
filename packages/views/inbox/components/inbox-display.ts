@@ -79,6 +79,12 @@ export function getInboxMentionLine(item: InboxItem): string {
   return singleLine(line && stripMentionMarkdown(line));
 }
 
+/** The answer an answered request shows on its row, on one line; null otherwise. */
+export function getInboxRequestAnswer(item: Pick<InboxItem, "request_state" | "request_answer">): string | null {
+  if (item.request_state !== "answered") return null;
+  return singleLine(item.request_answer ? stripMentionMarkdown(item.request_answer) : "") || null;
+}
+
 export function getQuickCreateOutcomeDetail(item: InboxItem): string {
   const details = item.details ?? {};
   return singleLine(details.error) || singleLine(item.body);

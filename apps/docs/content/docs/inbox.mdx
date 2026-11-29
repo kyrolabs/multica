@@ -10,11 +10,19 @@ The inbox collects the work activity that concerns you and flags where something
 
 ## Where to find it
 
-The inbox is a section of the **Work** panel, below Pinned and above Views and Projects; with nothing pinned, it is the first section. Its header holds three tabs: **Inbox**, **Snoozed** and **Archived**. Only the open tab shows its name; the other two are icons, named when you hover them. Select the open tab again to collapse the section. The unread count shows next to **Inbox** and as a badge on **Work** in the app rail; right-click **Work** for **Mark all as read**.
+The inbox is a section of the **Work** panel, below Pinned and above Views and Projects; with nothing pinned, it is the first section. Its header holds four tabs: **Needs you**, **Updates**, **Snoozed** and **Archived**. Only the open tab shows its name; the other three are icons, named when you hover them. Select the open tab again to collapse the section. The number of open requests shows next to **Needs you** and as a badge on **Work** in the app rail; updates never raise it. Right-click **Work** for **Mark all as read**.
 
-The **Inbox** tab lists one row per issue, newest first, read and unread alike. A row shows the issue's status, its ticket number (such as `MUL-123`), its title and time; a dot marks it unread. On a compact mention row, the first line of the comment takes the title's place; a full row keeps the title and shows the comment below it. A mention with no text shows the title. Turn off **Compact rows** in the display settings to add who did what on a second line. Hover a row for a card with the full title, the comment, and **Open**, **Mark as read** (or **Mark as unread** when read), **Snooze**, and **Archive**. Right-click a row for **Open in new tab**, **Mark as read** / **Mark as unread**, **Archive** (or **Unarchive** on the Archived tab), **Unsubscribe & archive**, and **Delete**.
+The **Needs you** tab lists your open requests and the **Updates** tab everything else, one row per issue, newest first, read and unread alike. A row shows the issue's status, its ticket number (such as `MUL-123`), its title and time; a dot marks it unread. On a compact mention row, the first line of the comment takes the title's place; a full row keeps the title and shows the comment below it. A mention with no text shows the title. Turn off **Compact rows** in the display settings to add who did what on a second line. Hover a row for a card with the full title, the comment, and **Open**, **Mark as read** (or **Mark as unread** when read), **Snooze**, and **Archive**. Right-click a row for **Open in new tab**, **Mark as read** / **Mark as unread**, **Archive** (or **Unarchive** on the Archived tab), **Unsubscribe & archive**, and **Delete**.
 
-On a phone, the Work panel sits in the drawer. Its Inbox section ends with **All notifications**, which opens the Inbox page with its own list, the same three tabs, and filters.
+On a phone, the Work panel sits in the drawer. Its Inbox section ends with **All notifications**, which opens the Inbox page with its own list, the same four tabs, and filters.
+
+## Requests that need your answer
+
+A request is a notification that waits for you: an @mention of you by name (not `@all`), an app approval or connection request, or an issue assigned to you (not to your agents). It stays in **Needs you** until it is answered or closed. Reading it doesn't close it, and no archive removes it: not **Archive**, the bulk archive actions, archiving when you handle an issue, the 2,000-notification limit, or **Unsubscribe & archive**. A bulk archive says how many open requests stayed.
+
+Open a request to see a **Needs your answer** card above the issue, with the question, who asked and when. On a mention, type in the card's reply box and select **Send** to reply in the thread of the question. **Snooze** brings it back later, and **Close without answer** closes it and leaves a short note in the thread, so whoever asked knows no answer is coming.
+
+A mention closes when you reply in its thread (a mention in the issue description closes on any comment of yours on the issue), when the thread is resolved, or with **Close without answer**. An assignment closes when the issue moves to a `done` or `closed` status or someone else takes it. An app request closes once it is approved, rejected, withdrawn or expires. An answered request moves to **Updates** with **Answered:** and the start of your reply; later comments, such as an agent's thanks, don't bring it back. When your reply triggers an agent, **Archive issues you handle** archives it right away, so it shows in **Archived** instead. A comment with two questions is still one request.
 
 ## What lands in the inbox
 
@@ -108,9 +116,9 @@ When the window is narrow, the shortcuts give way first, then the names; hover a
 
 The next one is the next row the section lists under its current filters, so you can work through the inbox without going back to the list. Press `J` and `K` to step to the next or previous notification in the current tab without archiving.
 
-**Filter**, in the section's ⋯ menu on the **Inbox** and **Archived** tabs, narrows the list by notification type, when it was received, and who it is from, or by the issue's status and priority. While filters are set, a filter button with their count shows in the section header and reopens them; **Clear filters** resets them.
+**Filter**, in the section's ⋯ menu on the **Needs you**, **Updates** and **Archived** tabs, narrows the list by notification type, when it was received, and who it is from, or by the issue's status and priority. While filters are set, a filter button with their count shows in the section header and reopens them; **Clear filters** resets them.
 
-On the **Inbox** tab, the section's ⋯ menu holds the bulk actions:
+On the **Needs you** and **Updates** tabs, the section's ⋯ menu holds the bulk actions. They never take an open request, and the confirmation says how many stayed:
 
 - **Mark all as read**;
 - **Archive all read**;
