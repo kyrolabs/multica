@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -505,5 +506,55 @@ func TestArchivedAnswerIsItsOwnGroup(t *testing.T) {
 	testutil.Call(t, inboxWorkspaceHandler(testHandler.UnarchiveInboxItem), withURLParam(req, "id", answered)).Want(http.StatusOK)
 	if archived(t, answered) || !archived(t, archivedUpdate) {
 		t.Fatalf("restore: answer archived=%v, update archived=%v; want only the answer back", archived(t, answered), archived(t, archivedUpdate))
+	}
+}
+
+// Open requests are paged, never capped: every one is reachable however many
+// there are, and the paged live list carries only updates.
+func TestListInboxRequestsPagesThroughEveryRequest(t *testing.T) {
+	f := newRequestFixture(t)
+	defer func(size int32) { inbox.OpenRequestPageSize = size }(inbox.OpenRequestPageSize)
+	inbox.OpenRequestPageSize = 2
+	want := map[string]bool{}
+	for i := 0; i < 5; i++ {
+		id := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+		dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - make_interval(mins => $2) WHERE id = $1`, id, i)
+		want[id] = true
+	}
+	update := f.row(t, "new_comment", "", false, "")
+
+	got := map[string]bool{}
+	cursor := ""
+	for pages := 0; ; pages++ {
+		if pages > 5 {
+			t.Fatal("paging did not end")
+		}
+		path := "/api/inbox/requests"
+		if cursor != "" {
+			path += "?cursor=" + url.QueryEscape(cursor)
+		}
+		var page InboxRequestsPage
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInboxRequests), inboxRequest(http.MethodGet, path, f.workspaceID)).
+			Want(http.StatusOK).JSON(&page)
+		for _, item := range page.Items {
+			if got[item.ID] {
+				t.Fatalf("request %s on two pages", item.ID)
+			}
+			got[item.ID] = true
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		cursor = *page.NextCursor
+	}
+	if len(got) != len(want) {
+		t.Fatalf("paged %d requests, want %d", len(got), len(want))
+	}
+
+	var live []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), inboxRequest(http.MethodGet, "/api/inbox?requests=paged", f.workspaceID)).
+		Want(http.StatusOK).JSON(&live)
+	if len(live) != 1 || live[0].ID != update {
+		t.Fatalf("paged live list = %d rows, want only the update", len(live))
 	}
 }

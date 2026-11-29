@@ -87,3 +87,30 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
       (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
       '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
+
+-- name: ListOpenInboxRequestsPage :many
+-- One page of the caller's open requests, newest first, after the cursor
+-- (the previous page's last created_at and id). Same columns as
+-- ListInboxItems, whose row type the handler converts this one to. Requests
+-- are never trimmed, so the list pages through them instead of capping them.
+SELECT i.*,
+       iss.number AS issue_number,
+       iss.status AS issue_status,
+       iss.priority AS issue_priority,
+       iss.project_id AS issue_project_id,
+       iss.assignee_type AS issue_assignee_type,
+       iss.assignee_id AS issue_assignee_id,
+       iss.due_date AS issue_due_date,
+       ARRAY(SELECT il.label_id::text FROM issue_to_label il
+             WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
+             ORDER BY il.label_id)::text[] AS issue_label_ids
+FROM inbox_item i
+LEFT JOIN issue iss ON iss.id = i.issue_id
+WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.recipient_type = 'member' AND i.recipient_id = sqlc.arg('recipient_id')
+  AND i.archived = false AND i.request_state = 'open'
+  AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+  AND (sqlc.narg('before_created_at')::timestamptz IS NULL
+       OR (i.created_at, i.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
+ORDER BY i.created_at DESC, i.id DESC
+LIMIT sqlc.arg('page_size');

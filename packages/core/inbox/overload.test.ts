@@ -11,11 +11,13 @@ afterEach(() => vi.unstubAllGlobals());
 it.each(["listInbox", "listSnoozedInbox", "getInboxUnreadSummary"] as const)(
   "%s forwards cancellation to HTTP",
   async (method) => {
-    const fetch = vi.fn().mockResolvedValue(Response.json([]));
+    const fetch = vi.fn().mockImplementation(async (url: string) =>
+      Response.json(String(url).includes("/api/inbox/requests") ? { items: [], next_cursor: null } : []),
+    );
     vi.stubGlobal("fetch", fetch);
     const controller = new AbortController();
     await new ApiClient("https://api.example.test")[method](controller.signal);
-    expect(fetch.mock.calls[0]![1].signal).toBe(controller.signal);
+    for (const call of fetch.mock.calls) expect(call[1].signal).toBe(controller.signal);
   },
 );
 

@@ -553,6 +553,7 @@ import {
   InboxItemListSchema,
   SnoozedInboxListSchema,
   InboxBulkArchiveSchema,
+  InboxRequestsPageSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -3611,10 +3612,38 @@ export class ApiClient {
 
   // Inbox
   async listInbox(signal?: AbortSignal): Promise<InboxItem[]> {
-    const raw = await this.fetch<unknown>("/api/inbox", { signal });
-    return parseWithFallback(raw, InboxItemListSchema, EMPTY_INBOX_ITEMS, {
+    // Updates come in one bounded list; open requests are never trimmed, so
+    // they are read page by page. An older server ignores `requests=paged`,
+    // lists requests inline and has no requests endpoint.
+    const raw = await this.fetch<unknown>("/api/inbox?requests=paged", { signal });
+    const items: InboxItem[] = parseWithFallback(raw, InboxItemListSchema, EMPTY_INBOX_ITEMS, {
       endpoint: "GET /api/inbox",
     });
+    const seen = new Set(items.map((item) => item.id));
+    let cursor: string | null = null;
+    do {
+      let page: { items: InboxItem[]; next_cursor?: string | null };
+      try {
+        const rawPage = await this.fetch<unknown>(
+          `/api/inbox/requests${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`,
+          { signal },
+        );
+        page = parseWithFallback(rawPage, InboxRequestsPageSchema, { items: [], next_cursor: null }, {
+          endpoint: "GET /api/inbox/requests",
+        });
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) break;
+        throw err;
+      }
+      for (const item of page.items) {
+        if (!seen.has(item.id)) {
+          seen.add(item.id);
+          items.push(item);
+        }
+      }
+      cursor = page.next_cursor ?? null;
+    } while (cursor);
+    return items;
   }
 
   async markInboxRead(id: string): Promise<InboxItem> {

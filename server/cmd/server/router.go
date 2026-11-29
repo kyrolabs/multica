@@ -2878,6 +2878,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/archived/page", h.ListArchivedInboxPage)
 				r.Get("/archived/facets", h.GetArchivedInboxFacets)
 				r.Get("/unread-count", h.CountUnreadInbox)
+				// The caller's open requests, a page at a time.
+				r.Get("/requests", h.ListInboxRequests)
 				// Cross-workspace unread summary: account-level, keyed on the
 				// user. Backs the workspace-switcher dot for OTHER workspaces.
 				r.Get("/unread-summary", h.UnreadInboxSummary)

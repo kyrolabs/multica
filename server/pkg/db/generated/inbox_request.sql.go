@@ -329,3 +329,131 @@ func (q *Queries) CountOpenInboxRequests(ctx context.Context, arg CountOpenInbox
 	err := row.Scan(&count)
 	return count, err
 }
+
+const listOpenInboxRequestsPage = `-- name: ListOpenInboxRequestsPage :many
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.request_state, i.request_answer, i.request_closed_at,
+       iss.number AS issue_number,
+       iss.status AS issue_status,
+       iss.priority AS issue_priority,
+       iss.project_id AS issue_project_id,
+       iss.assignee_type AS issue_assignee_type,
+       iss.assignee_id AS issue_assignee_id,
+       iss.due_date AS issue_due_date,
+       ARRAY(SELECT il.label_id::text FROM issue_to_label il
+             WHERE iss.id IS NOT NULL AND il.issue_id = iss.id
+             ORDER BY il.label_id)::text[] AS issue_label_ids
+FROM inbox_item i
+LEFT JOIN issue iss ON iss.id = i.issue_id
+WHERE i.workspace_id = $1 AND i.recipient_type = 'member' AND i.recipient_id = $2
+  AND i.archived = false AND i.request_state = 'open'
+  AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  AND ($3::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
+  AND ($4::timestamptz IS NULL
+       OR (i.created_at, i.id) < ($4::timestamptz, $5::uuid))
+ORDER BY i.created_at DESC, i.id DESC
+LIMIT $6
+`
+
+type ListOpenInboxRequestsPageParams struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	RecipientID      pgtype.UUID        `json:"recipient_id"`
+	HiddenProjectIds []pgtype.UUID      `json:"hidden_project_ids"`
+	BeforeCreatedAt  pgtype.Timestamptz `json:"before_created_at"`
+	BeforeID         pgtype.UUID        `json:"before_id"`
+	PageSize         int32              `json:"page_size"`
+}
+
+type ListOpenInboxRequestsPageRow struct {
+	ID                pgtype.UUID        `json:"id"`
+	WorkspaceID       pgtype.UUID        `json:"workspace_id"`
+	RecipientType     string             `json:"recipient_type"`
+	RecipientID       pgtype.UUID        `json:"recipient_id"`
+	Type              string             `json:"type"`
+	Severity          string             `json:"severity"`
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	Title             string             `json:"title"`
+	Body              pgtype.Text        `json:"body"`
+	Read              bool               `json:"read"`
+	Archived          bool               `json:"archived"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	ActorType         pgtype.Text        `json:"actor_type"`
+	ActorID           pgtype.UUID        `json:"actor_id"`
+	Details           []byte             `json:"details"`
+	Section           pgtype.Text        `json:"section"`
+	SnoozedUntil      pgtype.Timestamptz `json:"snoozed_until"`
+	SnoozedAt         pgtype.Timestamptz `json:"snoozed_at"`
+	ReturnedAt        pgtype.Timestamptz `json:"returned_at"`
+	RequestState      pgtype.Text        `json:"request_state"`
+	RequestAnswer     pgtype.Text        `json:"request_answer"`
+	RequestClosedAt   pgtype.Timestamptz `json:"request_closed_at"`
+	IssueNumber       pgtype.Int4        `json:"issue_number"`
+	IssueStatus       pgtype.Text        `json:"issue_status"`
+	IssuePriority     pgtype.Text        `json:"issue_priority"`
+	IssueProjectID    pgtype.UUID        `json:"issue_project_id"`
+	IssueAssigneeType pgtype.Text        `json:"issue_assignee_type"`
+	IssueAssigneeID   pgtype.UUID        `json:"issue_assignee_id"`
+	IssueDueDate      pgtype.Date        `json:"issue_due_date"`
+	IssueLabelIds     []string           `json:"issue_label_ids"`
+}
+
+// One page of the caller's open requests, newest first, after the cursor
+// (the previous page's last created_at and id). Same columns as
+// ListInboxItems, whose row type the handler converts this one to. Requests
+// are never trimmed, so the list pages through them instead of capping them.
+func (q *Queries) ListOpenInboxRequestsPage(ctx context.Context, arg ListOpenInboxRequestsPageParams) ([]ListOpenInboxRequestsPageRow, error) {
+	rows, err := q.db.Query(ctx, listOpenInboxRequestsPage,
+		arg.WorkspaceID,
+		arg.RecipientID,
+		arg.HiddenProjectIds,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.PageSize,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOpenInboxRequestsPageRow{}
+	for rows.Next() {
+		var i ListOpenInboxRequestsPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.RecipientType,
+			&i.RecipientID,
+			&i.Type,
+			&i.Severity,
+			&i.IssueID,
+			&i.Title,
+			&i.Body,
+			&i.Read,
+			&i.Archived,
+			&i.CreatedAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.Details,
+			&i.Section,
+			&i.SnoozedUntil,
+			&i.SnoozedAt,
+			&i.ReturnedAt,
+			&i.RequestState,
+			&i.RequestAnswer,
+			&i.RequestClosedAt,
+			&i.IssueNumber,
+			&i.IssueStatus,
+			&i.IssuePriority,
+			&i.IssueProjectID,
+			&i.IssueAssigneeType,
+			&i.IssueAssigneeID,
+			&i.IssueDueDate,
+			&i.IssueLabelIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

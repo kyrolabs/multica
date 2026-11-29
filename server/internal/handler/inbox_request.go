@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -147,6 +149,66 @@ func answerInboxRequestWith(ctx context.Context, q *db.Queries, item *db.InboxIt
 		return nil
 	}
 	return err
+}
+
+// InboxRequestsPage is one page of the caller's open requests.
+type InboxRequestsPage struct {
+	Items []InboxItemResponse `json:"items"`
+	// NextCursor reads the next page; null on the last one.
+	NextCursor *string `json:"next_cursor"`
+}
+
+// ListInboxRequests pages the caller's open requests, newest first. The live
+// list (GET /api/inbox?requests=paged) carries only updates; a client reads
+// every page here, so no number of requests puts one out of reach.
+func (h *Handler) ListInboxRequests(w http.ResponseWriter, r *http.Request) {
+	r, cancel := h.inboxReadRequest(r)
+	defer cancel()
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	workspaceID := ctxWorkspaceID(r.Context())
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
+	if !ok || !h.requireInboxOwnerAccess(w, r, userID, wsUUID) {
+		return
+	}
+	hidden, ok := h.requestInboxHiddenProjects(w, r, workspaceID)
+	if !ok {
+		return
+	}
+	params := db.ListOpenInboxRequestsPageParams{
+		WorkspaceID: wsUUID, RecipientID: parseUUID(userID), HiddenProjectIds: hidden.Param(), PageSize: inbox.OpenRequestPageSize,
+	}
+	if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+		at, id, found := strings.Cut(cursor, "_")
+		created, errAt := time.Parse(time.RFC3339Nano, at)
+		var before pgtype.UUID
+		if !found || errAt != nil || before.Scan(id) != nil {
+			writeError(w, http.StatusBadRequest, "invalid cursor")
+			return
+		}
+		params.BeforeCreatedAt = pgtype.Timestamptz{Time: created, Valid: true}
+		params.BeforeID = before
+	}
+	rows, err := runInboxRead(r.Context(), h, "list_requests", func(ctx context.Context, q *db.Queries) ([]db.ListOpenInboxRequestsPageRow, error) {
+		return q.ListOpenInboxRequestsPage(ctx, params)
+	})
+	if err != nil {
+		writeInboxReadError(w, err, "failed to list requests")
+		return
+	}
+	issuePrefix := h.getIssuePrefix(r.Context(), wsUUID)
+	page := InboxRequestsPage{Items: make([]InboxItemResponse, len(rows))}
+	for i, row := range rows {
+		page.Items[i] = inboxRowToResponse(db.ListInboxItemsRow(row), issuePrefix)
+	}
+	if len(rows) == int(inbox.OpenRequestPageSize) {
+		last := rows[len(rows)-1]
+		next := last.CreatedAt.Time.UTC().Format(time.RFC3339Nano) + "_" + uuidToString(last.ID)
+		page.NextCursor = &next
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 // openRequestCount is how many open requests a bulk archive left in the

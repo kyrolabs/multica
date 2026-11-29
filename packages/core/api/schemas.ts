@@ -3486,6 +3486,12 @@ export const InboxItemListSchema = z.array(
     .loose(),
 );
 
+// One page of the viewer's open requests (`/api/inbox/requests` GET). A
+// malformed body reads as an empty last page.
+export const InboxRequestsPageSchema = z
+  .object({ items: InboxItemListSchema.catch([]), next_cursor: z.string().nullish().catch(null) })
+  .loose();
+
 // Bulk archive responses. `kept` is how many open requests stayed; an older
 // server leaves it out.
 export const InboxBulkArchiveSchema = z

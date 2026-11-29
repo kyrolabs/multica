@@ -251,8 +251,9 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Open requests and updates are read apart: the inbox limit bounds the
-	// updates, and the trim never archives a request, so no number of updates
-	// can push a request out of the list.
+	// updates, and requests are never trimmed, so they are paged
+	// (ListInboxRequests). ?requests=paged leaves them out for a client that
+	// pages them; an older one gets the first page here.
 	list := func(openRequests bool, limit int32) ([]db.ListInboxItemsRow, error) {
 		return runInboxRead(r.Context(), h, "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxItemsRow, error) {
 			return q.ListInboxItems(ctx, db.ListInboxItemsParams{
@@ -265,10 +266,14 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 			})
 		})
 	}
-	requests, err := list(true, inbox.OpenRequestLimit)
-	if err != nil {
-		writeInboxReadError(w, err, "failed to list inbox")
-		return
+	var requests []db.ListInboxItemsRow
+	var err error
+	if r.URL.Query().Get("requests") != "paged" {
+		requests, err = list(true, inbox.OpenRequestPageSize)
+		if err != nil {
+			writeInboxReadError(w, err, "failed to list inbox")
+			return
+		}
 	}
 	updates, err := list(false, inbox.ActiveLimit)
 	if err != nil {

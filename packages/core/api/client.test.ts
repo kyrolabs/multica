@@ -1037,16 +1037,38 @@ describe("ApiClient Inbox response schemas", () => {
     created_at: "2026-08-24T00:00:00Z",
   };
 
-  it("schema-parses the main Inbox and preserves omitted legacy projections", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(JSON.stringify([legacyRow]), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      ),
+  // The live list, then the open requests a page at a time.
+  const inboxServer = (list: unknown, pages: unknown[] = [{ items: [], next_cursor: null }]) => {
+    let page = 0;
+    return vi.fn().mockImplementation(async (url: string) =>
+      String(url).includes("/api/inbox/requests")
+        ? pages[page] === 404
+          ? Response.json({ error: "not found" }, { status: 404 })
+          : Response.json(pages[page++])
+        : Response.json(list),
     );
+  };
+
+  it("reads every page of open requests after the live list", async () => {
+    const request = (id: string) => ({ ...legacyRow, id, type: "mentioned", request_state: "open" });
+    const fetchMock = inboxServer([legacyRow], [
+      { items: [request("r1"), request("r2")], next_cursor: "c1" },
+      { items: [request("r3")], next_cursor: null },
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await new ApiClient("https://api.example.test").listInbox();
+    expect(result.map((item) => item.id)).toEqual(["inbox-1", "r1", "r2", "r3"]);
+    expect(String(fetchMock.mock.calls[0]![0])).toContain("/api/inbox?requests=paged");
+    expect(String(fetchMock.mock.calls[2]![0])).toContain("cursor=c1");
+  });
+
+  it("takes requests from the live list when an older server has no requests endpoint", async () => {
+    vi.stubGlobal("fetch", inboxServer([legacyRow], [404]));
+    await expect(new ApiClient("https://api.example.test").listInbox()).resolves.toHaveLength(1);
+  });
+
+  it("schema-parses the main Inbox and preserves omitted legacy projections", async () => {
+    vi.stubGlobal("fetch", inboxServer([legacyRow]));
 
     const result = await new ApiClient("https://api.example.test").listInbox();
 
@@ -1056,18 +1078,7 @@ describe("ApiClient Inbox response schemas", () => {
   });
 
   it("falls back safely when the main Inbox projection is wrong-typed", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify([{ ...legacyRow, issue_priority: 3 }]),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          },
-        ),
-      ),
-    );
+    vi.stubGlobal("fetch", inboxServer([{ ...legacyRow, issue_priority: 3 }]));
 
     await expect(
       new ApiClient("https://api.example.test").listInbox(),
