@@ -166,7 +166,7 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE id = $1
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
 `
 
 // Archiving ends a snooze (MUL-9333), on every archive path below: a row
@@ -194,6 +194,9 @@ func (q *Queries) ArchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxIt
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.RequestState,
+		&i.RequestAnswer,
+		&i.RequestClosedAt,
 	)
 	return i, err
 }
@@ -432,10 +435,10 @@ INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title, body,
     actor_type, actor_id, details, id,
-    snoozed_until, snoozed_at, returned_at
+    snoozed_until, snoozed_at, returned_at, request_state
 )
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE($12::uuid, gen_random_uuid()),
-       snoozed.snoozed_until, snoozed.snoozed_at, snoozed.snoozed_until
+       snoozed.snoozed_until, snoozed.snoozed_at, snoozed.snoozed_until, $13::text
 FROM (SELECT 1) AS one
 LEFT JOIN LATERAL (
     SELECT s.snoozed_until, s.snoozed_at
@@ -461,7 +464,7 @@ AND NOT ($2::text = 'member' AND EXISTS (
           WHERE pm.project_id = private_project.id AND pm.user_id = $3
       )
 ))
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
 `
 
 type CreateInboxItemParams struct {
@@ -477,6 +480,7 @@ type CreateInboxItemParams struct {
 	ActorID       pgtype.UUID `json:"actor_id"`
 	Details       []byte      `json:"details"`
 	ID            pgtype.UUID `json:"id"`
+	RequestState  pgtype.Text `json:"request_state"`
 }
 
 // A missing recipient is a quiet skip (pgx.ErrNoRows), not a delivery failure.
@@ -506,6 +510,7 @@ func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams
 		arg.ActorID,
 		arg.Details,
 		arg.ID,
+		arg.RequestState,
 	)
 	var i InboxItem
 	err := row.Scan(
@@ -528,13 +533,16 @@ func (q *Queries) CreateInboxItem(ctx context.Context, arg CreateInboxItemParams
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.RequestState,
+		&i.RequestAnswer,
+		&i.RequestClosedAt,
 	)
 	return i, err
 }
 
 const deleteInboxGroup = `-- name: DeleteInboxGroup :execrows
 WITH target AS (
-    SELECT selected.id, selected.workspace_id, selected.recipient_type, selected.recipient_id, selected.type, selected.severity, selected.issue_id, selected.title, selected.body, selected.read, selected.archived, selected.created_at, selected.actor_type, selected.actor_id, selected.details, selected.section, selected.snoozed_until, selected.snoozed_at, selected.returned_at FROM inbox_item selected
+    SELECT selected.id, selected.workspace_id, selected.recipient_type, selected.recipient_id, selected.type, selected.severity, selected.issue_id, selected.title, selected.body, selected.read, selected.archived, selected.created_at, selected.actor_type, selected.actor_id, selected.details, selected.section, selected.snoozed_until, selected.snoozed_at, selected.returned_at, selected.request_state, selected.request_answer, selected.request_closed_at FROM inbox_item selected
     WHERE selected.id = $1 AND selected.workspace_id = $2
       AND selected.recipient_type = 'member' AND selected.recipient_id = $3
 )
@@ -564,7 +572,7 @@ func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupPara
 }
 
 const getInboxItemInWorkspace = `-- name: GetInboxItemInWorkspace :one
-SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at FROM inbox_item
+SELECT id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at FROM inbox_item
 WHERE id = $1 AND workspace_id = $2
 `
 
@@ -596,6 +604,9 @@ func (q *Queries) GetInboxItemInWorkspace(ctx context.Context, arg GetInboxItemI
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.RequestState,
+		&i.RequestAnswer,
+		&i.RequestClosedAt,
 	)
 	return i, err
 }
@@ -765,7 +776,7 @@ WITH eligible_archived AS MATERIALIZED (
     UNION
     SELECT id FROM comment_anchors
 )
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.request_state, i.request_answer, i.request_closed_at,
        iss.number AS issue_number,
        iss.status AS issue_status,
        iss.priority AS issue_priority,
@@ -809,6 +820,9 @@ type ListArchivedInboxItemsRow struct {
 	SnoozedUntil      pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt         pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt        pgtype.Timestamptz `json:"returned_at"`
+	RequestState      pgtype.Text        `json:"request_state"`
+	RequestAnswer     pgtype.Text        `json:"request_answer"`
+	RequestClosedAt   pgtype.Timestamptz `json:"request_closed_at"`
 	IssueNumber       pgtype.Int4        `json:"issue_number"`
 	IssueStatus       pgtype.Text        `json:"issue_status"`
 	IssuePriority     pgtype.Text        `json:"issue_priority"`
@@ -874,6 +888,9 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.RequestState,
+			&i.RequestAnswer,
+			&i.RequestClosedAt,
 			&i.IssueNumber,
 			&i.IssueStatus,
 			&i.IssuePriority,
@@ -894,7 +911,7 @@ func (q *Queries) ListArchivedInboxItems(ctx context.Context, arg ListArchivedIn
 }
 
 const listInboxItems = `-- name: ListInboxItems :many
-SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at,
+SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.request_state, i.request_answer, i.request_closed_at,
        iss.number AS issue_number,
        iss.status AS issue_status,
        iss.priority AS issue_priority,
@@ -945,6 +962,9 @@ type ListInboxItemsRow struct {
 	SnoozedUntil      pgtype.Timestamptz `json:"snoozed_until"`
 	SnoozedAt         pgtype.Timestamptz `json:"snoozed_at"`
 	ReturnedAt        pgtype.Timestamptz `json:"returned_at"`
+	RequestState      pgtype.Text        `json:"request_state"`
+	RequestAnswer     pgtype.Text        `json:"request_answer"`
+	RequestClosedAt   pgtype.Timestamptz `json:"request_closed_at"`
 	IssueNumber       pgtype.Int4        `json:"issue_number"`
 	IssueStatus       pgtype.Text        `json:"issue_status"`
 	IssuePriority     pgtype.Text        `json:"issue_priority"`
@@ -997,6 +1017,9 @@ func (q *Queries) ListInboxItems(ctx context.Context, arg ListInboxItemsParams) 
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.RequestState,
+			&i.RequestAnswer,
+			&i.RequestClosedAt,
 			&i.IssueNumber,
 			&i.IssueStatus,
 			&i.IssuePriority,
@@ -1150,7 +1173,7 @@ WITH target AS (
 )
 UPDATE inbox_item AS item SET read = true
 WHERE item.id = $1
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, (SELECT count(*) FROM siblings)::bigint AS siblings_read
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.request_state, item.request_answer, item.request_closed_at, (SELECT count(*) FROM siblings)::bigint AS siblings_read
 `
 
 type MarkInboxReadRow struct {
@@ -1190,6 +1213,9 @@ func (q *Queries) MarkInboxRead(ctx context.Context, id pgtype.UUID) (MarkInboxR
 		&i.InboxItem.SnoozedUntil,
 		&i.InboxItem.SnoozedAt,
 		&i.InboxItem.ReturnedAt,
+		&i.InboxItem.RequestState,
+		&i.InboxItem.RequestAnswer,
+		&i.InboxItem.RequestClosedAt,
 		&i.SiblingsRead,
 	)
 	return i, err
@@ -1230,7 +1256,7 @@ func (q *Queries) MarkInboxReadByIssue(ctx context.Context, arg MarkInboxReadByI
 const markInboxUnread = `-- name: MarkInboxUnread :one
 UPDATE inbox_item SET read = false
 WHERE id = $1
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
 `
 
 // Item-level, unlike MarkInboxRead: the inbox renders one row per issue
@@ -1262,6 +1288,9 @@ func (q *Queries) MarkInboxUnread(ctx context.Context, id pgtype.UUID) (InboxIte
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.RequestState,
+		&i.RequestAnswer,
+		&i.RequestClosedAt,
 	)
 	return i, err
 }
@@ -1358,7 +1387,7 @@ WHERE item.workspace_id = target.workspace_id
   AND item.recipient_id = target.recipient_id
   AND item.issue_id = target.issue_id
   AND item.archived = false
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.request_state, item.request_answer, item.request_closed_at
 `
 
 type SnoozeInboxGroupParams struct {
@@ -1400,6 +1429,9 @@ func (q *Queries) SnoozeInboxGroup(ctx context.Context, arg SnoozeInboxGroupPara
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.RequestState,
+			&i.RequestAnswer,
+			&i.RequestClosedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1442,7 +1474,7 @@ func (q *Queries) UnarchiveInboxByIssue(ctx context.Context, arg UnarchiveInboxB
 const unarchiveInboxItem = `-- name: UnarchiveInboxItem :one
 UPDATE inbox_item SET archived = false, returned_at = now()
 WHERE id = $1
-RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
 `
 
 // Deliberately does not touch `read`: unarchiving restores an item to the main
@@ -1475,6 +1507,9 @@ func (q *Queries) UnarchiveInboxItem(ctx context.Context, id pgtype.UUID) (Inbox
 		&i.SnoozedUntil,
 		&i.SnoozedAt,
 		&i.ReturnedAt,
+		&i.RequestState,
+		&i.RequestAnswer,
+		&i.RequestClosedAt,
 	)
 	return i, err
 }
@@ -1491,7 +1526,7 @@ UPDATE inbox_item AS item SET snoozed_until = NULL, snoozed_at = NULL,
     returned_at = CASE WHEN item.id = (SELECT id FROM newest) THEN LEAST(item.snoozed_until, now()) END
 WHERE item.workspace_id = $1 AND item.recipient_type = $2 AND item.recipient_id = $3 AND item.issue_id = $4
   AND item.archived = false AND item.snoozed_until IS NOT NULL
-RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at
+RETURNING item.id, item.workspace_id, item.recipient_type, item.recipient_id, item.type, item.severity, item.issue_id, item.title, item.body, item.read, item.archived, item.created_at, item.actor_type, item.actor_id, item.details, item.section, item.snoozed_until, item.snoozed_at, item.returned_at, item.request_state, item.request_answer, item.request_closed_at
 `
 
 type UnsnoozeInboxGroupParams struct {
@@ -1539,6 +1574,9 @@ func (q *Queries) UnsnoozeInboxGroup(ctx context.Context, arg UnsnoozeInboxGroup
 			&i.SnoozedUntil,
 			&i.SnoozedAt,
 			&i.ReturnedAt,
+			&i.RequestState,
+			&i.RequestAnswer,
+			&i.RequestClosedAt,
 		); err != nil {
 			return nil, err
 		}

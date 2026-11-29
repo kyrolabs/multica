@@ -52,6 +52,11 @@ type InboxItemResponse struct {
 	// When that snooze began; the issue's rows written after it arrived
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
+	// A request waits for the recipient (inbox.IsRequest): "open" until it is
+	// "answered" or "closed"; null for a row that only reports activity.
+	RequestState    *string `json:"request_state"`
+	RequestAnswer   *string `json:"request_answer"`
+	RequestClosedAt *string `json:"request_closed_at"`
 }
 
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
@@ -73,6 +78,10 @@ func inboxToResponse(i db.InboxItem) InboxItemResponse {
 		Details:       json.RawMessage(i.Details),
 		SnoozedUntil:  timestampToPtr(i.SnoozedUntil),
 		SnoozedAt:     timestampToPtr(i.SnoozedAt),
+
+		RequestState:    textToPtr(i.RequestState),
+		RequestAnswer:   textToPtr(i.RequestAnswer),
+		RequestClosedAt: timestampToPtr(i.RequestClosedAt),
 	}
 }
 
@@ -170,6 +179,9 @@ func inboxRowToResponse(r db.ListInboxItemsRow, issuePrefix string) InboxItemRes
 		Details:           json.RawMessage(r.Details),
 		SnoozedUntil:      timestampToPtr(r.SnoozedUntil),
 		SnoozedAt:         timestampToPtr(r.SnoozedAt),
+		RequestState:      textToPtr(r.RequestState),
+		RequestAnswer:     textToPtr(r.RequestAnswer),
+		RequestClosedAt:   timestampToPtr(r.RequestClosedAt),
 	}
 }
 

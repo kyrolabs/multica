@@ -54,6 +54,8 @@ const (
 	EventInboxDeleted       = "inbox:deleted"
 	EventInboxBatchRead     = "inbox:batch-read"
 	EventInboxBatchArchived = "inbox:batch-archived"
+	// An open request was answered or closed.
+	EventInboxRequestChanged = "inbox:request-changed"
 	// An issue left the recipient's inbox until a set time, or a row was
 	// written on an issue they have snoozed. Payload: `recipient_id`,
 	// `issue_id`, `snoozed_until`, or `item` for a written row.

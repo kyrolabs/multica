@@ -1111,25 +1111,28 @@ type GithubPullRequestCheckSuite struct {
 }
 
 type InboxItem struct {
-	ID            pgtype.UUID        `json:"id"`
-	WorkspaceID   pgtype.UUID        `json:"workspace_id"`
-	RecipientType string             `json:"recipient_type"`
-	RecipientID   pgtype.UUID        `json:"recipient_id"`
-	Type          string             `json:"type"`
-	Severity      string             `json:"severity"`
-	IssueID       pgtype.UUID        `json:"issue_id"`
-	Title         string             `json:"title"`
-	Body          pgtype.Text        `json:"body"`
-	Read          bool               `json:"read"`
-	Archived      bool               `json:"archived"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
-	ActorType     pgtype.Text        `json:"actor_type"`
-	ActorID       pgtype.UUID        `json:"actor_id"`
-	Details       []byte             `json:"details"`
-	Section       pgtype.Text        `json:"section"`
-	SnoozedUntil  pgtype.Timestamptz `json:"snoozed_until"`
-	SnoozedAt     pgtype.Timestamptz `json:"snoozed_at"`
-	ReturnedAt    pgtype.Timestamptz `json:"returned_at"`
+	ID              pgtype.UUID        `json:"id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	RecipientType   string             `json:"recipient_type"`
+	RecipientID     pgtype.UUID        `json:"recipient_id"`
+	Type            string             `json:"type"`
+	Severity        string             `json:"severity"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	Title           string             `json:"title"`
+	Body            pgtype.Text        `json:"body"`
+	Read            bool               `json:"read"`
+	Archived        bool               `json:"archived"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	ActorType       pgtype.Text        `json:"actor_type"`
+	ActorID         pgtype.UUID        `json:"actor_id"`
+	Details         []byte             `json:"details"`
+	Section         pgtype.Text        `json:"section"`
+	SnoozedUntil    pgtype.Timestamptz `json:"snoozed_until"`
+	SnoozedAt       pgtype.Timestamptz `json:"snoozed_at"`
+	ReturnedAt      pgtype.Timestamptz `json:"returned_at"`
+	RequestState    pgtype.Text        `json:"request_state"`
+	RequestAnswer   pgtype.Text        `json:"request_answer"`
+	RequestClosedAt pgtype.Timestamptz `json:"request_closed_at"`
 }
 
 type InstanceTelemetryState struct {

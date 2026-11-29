@@ -134,10 +134,10 @@ INSERT INTO inbox_item (
     workspace_id, recipient_type, recipient_id,
     type, severity, issue_id, title, body,
     actor_type, actor_id, details, id,
-    snoozed_until, snoozed_at, returned_at
+    snoozed_until, snoozed_at, returned_at, request_state
 )
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, COALESCE(sqlc.narg('id')::uuid, gen_random_uuid()),
-       snoozed.snoozed_until, snoozed.snoozed_at, snoozed.snoozed_until
+       snoozed.snoozed_until, snoozed.snoozed_at, snoozed.snoozed_until, sqlc.narg('request_state')::text
 FROM (SELECT 1) AS one
 LEFT JOIN LATERAL (
     SELECT s.snoozed_until, s.snoozed_at

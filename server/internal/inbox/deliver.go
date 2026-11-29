@@ -57,6 +57,7 @@ func Deliver(ctx context.Context, queries *db.Queries, pub Publisher, n Notifica
 			return db.InboxItem{}, false, nil
 		}
 	}
+	n.Params.RequestState = requestState(n.Params)
 	item, inserted, err = createIfEligible(ctx, queries, n.Params)
 	if err != nil || !inserted {
 		return item, inserted, err

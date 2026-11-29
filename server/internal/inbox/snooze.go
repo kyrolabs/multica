@@ -22,34 +22,56 @@ const (
 	MentionViaAll   = "all"
 )
 
-// wakingTypes are the notifications that end a snooze early: each one asks
-// something of the recipient, where the rest only report activity.
+// Values of inbox_item.request_state.
+const (
+	RequestOpen     = "open"
+	RequestAnswered = "answered"
+	RequestClosed   = "closed"
+)
+
+// wakingTypes are the notifications besides requests that end a snooze
+// early: each one asks the recipient to look again.
 var wakingTypes = map[string]bool{
-	"mentioned":            true,
-	"issue_assigned":       true,
-	"task_failed":          true,
-	"app_action_requested": true,
-	"app_action_reminder":  true,
-	"children_done":        true,
-	"blockers_done":        true,
+	"task_failed":         true,
+	"app_action_reminder": true,
+	"children_done":       true,
+	"blockers_done":       true,
 }
 
-// WakesSnooze reports whether a row of this type ends a snooze on its issue.
-// A mention wakes only when it names the recipient; one that reached them
-// through @all or a squad is counted like any other update.
-func WakesSnooze(notifType string, details []byte) bool {
-	if !wakingTypes[notifType] {
+// IsRequest reports whether a row of this type waits for its recipient: a
+// mention that names them (not @all or a squad), an app approval or connect
+// request, or an issue assigned to them. issue_assigned is only delivered to
+// the new assignee, so an issue assigned to their agent is not one. A request
+// stays open until it is answered or closed (request.go), and no archive path
+// touches it. A reminder repeats a request that is already open.
+func IsRequest(notifType string, details []byte) bool {
+	switch notifType {
+	case "issue_assigned", "app_action_requested", "app_connect_requested":
+		return true
+	case "mentioned":
+		var d struct {
+			MentionVia string `json:"mention_via"`
+		}
+		return json.Unmarshal(details, &d) == nil && d.MentionVia == MentionViaMember
+	default:
 		return false
 	}
-	if notifType != "mentioned" || len(details) == 0 {
+}
+
+// WakesSnooze reports whether a row of this type ends a snooze on its issue:
+// a request, or another row that asks the recipient to look again.
+// A mention without mention_via (written before it existed) wakes too.
+func WakesSnooze(notifType string, details []byte) bool {
+	if IsRequest(notifType, details) || wakingTypes[notifType] {
 		return true
+	}
+	if notifType != "mentioned" {
+		return false
 	}
 	var d struct {
 		MentionVia string `json:"mention_via"`
 	}
-	if err := json.Unmarshal(details, &d); err != nil {
-		return true
-	}
+	_ = json.Unmarshal(details, &d)
 	return d.MentionVia != MentionViaAll && d.MentionVia != MentionViaSquad
 }
 

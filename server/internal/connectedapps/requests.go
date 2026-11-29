@@ -656,6 +656,11 @@ func (s *Service) Sweep(ctx context.Context) {
 }
 
 func (s *Service) publishChange(req db.AppActionRequest) {
+	if req.Status != "pending" {
+		if err := inbox.CloseAppRequest(context.Background(), s.q, s.bus, req.WorkspaceID, req.ID); err != nil {
+			slog.Warn("connectedapps: close inbox requests failed", "request_id", util.UUIDToString(req.ID), "error", err)
+		}
+	}
 	if s.bus == nil {
 		return
 	}

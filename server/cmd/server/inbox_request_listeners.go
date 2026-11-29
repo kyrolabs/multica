@@ -1,0 +1,69 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+
+	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/inbox"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+)
+
+// registerInboxRequestListeners applies the close rules of open inbox
+// requests (inbox.IsRequest): a member's reply answers their mention requests
+// in its thread, a resolved thread closes the ones raised in it, and an
+// assignment request closes once the issue is done, cancelled or reassigned.
+// App requests close in connectedapps when they stop pending.
+func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
+	bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		c, ok := payload["comment"].(handler.CommentResponse)
+		if !ok || c.AuthorType != "member" {
+			return
+		}
+		if err := inbox.Answer(context.Background(), queries, bus,
+			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.AuthorID), parseUUID(c.ID), c.Content); err != nil {
+			slog.Error("inbox: answer requests failed", "comment_id", c.ID, "error", err)
+		}
+	})
+
+	bus.Subscribe(protocol.EventCommentResolved, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		c, ok := payload["comment"].(handler.CommentResponse)
+		if !ok {
+			return
+		}
+		if err := inbox.CloseThread(context.Background(), queries, bus,
+			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.ID)); err != nil {
+			slog.Error("inbox: close resolved thread requests failed", "comment_id", c.ID, "error", err)
+		}
+	})
+
+	bus.Subscribe(protocol.EventIssueUpdated, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		issue, ok := payload["issue"].(handler.IssueResponse)
+		if !ok {
+			return
+		}
+		assigneeChanged, _ := payload["assignee_changed"].(bool)
+		statusChanged, _ := payload["status_changed"].(bool)
+		if !assigneeChanged && !statusChanged {
+			return
+		}
+		ctx := context.Background()
+		workspaceID := parseUUID(e.WorkspaceID)
+		terminal, err := issuestatus.ExpandCategories(ctx, queries, workspaceID, []string{
+			issuestatus.CategoryDone, issuestatus.CategoryClosed,
+		})
+		if err != nil {
+			slog.Error("inbox: resolve terminal statuses failed", "issue_id", issue.ID, "error", err)
+			return
+		}
+		if err := inbox.CloseAssignments(ctx, queries, bus, workspaceID, parseUUID(issue.ID), terminal); err != nil {
+			slog.Error("inbox: close assignment requests failed", "issue_id", issue.ID, "error", err)
+		}
+	})
+}
