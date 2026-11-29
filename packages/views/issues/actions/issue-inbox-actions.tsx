@@ -15,8 +15,8 @@ import {
   type LastInboxCleared,
 } from "@multica/core/inbox/selection-store";
 import type { InboxItem } from "@multica/core/types";
-import { findSnoozedInboxIssue, snoozedInboxOptions } from "@multica/core/inbox/queries";
-import { nextInboxRow } from "@multica/core/inbox/open-row";
+import { findSnoozedInboxIssue, inboxListOptions, snoozedInboxOptions } from "@multica/core/inbox/queries";
+import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { isOpenRequest } from "@multica/core/inbox/requests";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { useNavigation } from "../../navigation";
@@ -76,13 +76,19 @@ export function IssueInboxBar({
   // The bar works through the list the Inbox page has open: "Needs you" or "Updates".
   const { searchParams } = useNavigation();
   const split = inboxTabSplit(inboxTabFromParam(searchParams.get("view")));
-  const { rows, kept } = useFilteredInboxRows(wsId, isSnoozedView ? null : issueId, !isSnoozedView, split);
-  const index = rows.findIndex((row) => row.issue_id === issueId);
+  // The open row: the page's `issue` key, which is the notification's own id
+  // for a request (one row per request) and the issue otherwise.
+  const urlKey = searchParams.get("issue");
+  const { data: inboxItems } = useQuery({ ...inboxListOptions(wsId), enabled: false });
+  const rowKey =
+    urlKey && inboxItems?.some((other) => other.id === urlKey && other.issue_id === issueId) ? urlKey : issueId;
+  const { rows, kept } = useFilteredInboxRows(wsId, isSnoozedView ? null : rowKey, !isSnoozedView, split);
+  const index = rows.findIndex((row) => inboxRowKey(row) === rowKey);
   const row = index >= 0 ? rows[index]! : null;
   // A row kept after it left the Inbox on its own is no longer there to act on.
   const settled = kept && kept.reason !== "filtered" ? kept : null;
   const item = settled ? null : row;
-  const next = row ? nextInboxRow(rows, issueId) : null;
+  const next = row ? nextInboxRow(rows, rowKey) : null;
   // Remember that this issue showed a group, so while the page is still
   // handing off to the next notification (`movingOn`) it stays up instead of
   // blinking out until the next issue's group mounts.
@@ -103,11 +109,11 @@ export function IssueInboxBar({
 
   const archiveItem = () => {
     if (!item || isOpenRequest(item)) return;
-    archiveWithUndo(item.id, issueId);
-    leave(issueId, next, {
+    archiveWithUndo(item.id, rowKey);
+    leave(rowKey, next, {
       kind: "archived",
       itemId: item.id,
-      key: issueId,
+      key: rowKey,
       label: clearedLabelForItem(item),
       href: inboxRowHref(p, item),
       clearedAt: Date.now(),
@@ -117,11 +123,11 @@ export function IssueInboxBar({
   const unsubscribeItem = (scope: InboxUnsubscribeScope) => {
     if (!item?.issue_id) return;
     unsubscribeArchive({ id: item.id, issueId: item.issue_id }, scope);
-    leave(issueId, next, {
+    leave(rowKey, next, {
       kind: "unsubscribed",
       itemId: item.id,
       issueId: item.issue_id,
-      key: issueId,
+      key: rowKey,
       label: clearedLabelForItem(item),
       href: inboxRowHref(p, item),
       undoable: scope === "issue",
@@ -132,10 +138,10 @@ export function IssueInboxBar({
   const snoozeItem = (until: Date) => {
     if (!item) return;
     snooze(item, until);
-    leave(issueId, next, {
+    leave(rowKey, next, {
       kind: "snoozed",
       itemId: item.id,
-      key: issueId,
+      key: rowKey,
       label: clearedLabelForItem(item),
       href: inboxRowHref(p, item),
       until: until.toISOString(),
@@ -150,7 +156,7 @@ export function IssueInboxBar({
         ? {
             kind: "snoozed",
             itemId: settled.item.id,
-            key: issueId,
+            key: rowKey,
             label: clearedLabelForItem(settled.item),
             href: inboxRowHref(p, settled.item),
             until: settled.item.snoozed_until,
@@ -160,13 +166,13 @@ export function IssueInboxBar({
         : {
             kind: "archived",
             itemId: settled.item.id,
-            key: issueId,
+            key: rowKey,
             label: clearedLabelForItem(settled.item),
             href: inboxRowHref(p, settled.item),
             clearedAt: Date.now(),
           }
       : undefined;
-    leave(issueId, next, cleared);
+    leave(rowKey, next, cleared);
   };
   const { cause, reason: archiveReason } = useAutoArchiveCause(settled);
 

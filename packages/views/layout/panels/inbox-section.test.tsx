@@ -125,8 +125,9 @@ function item(overrides: Partial<InboxItem> & { id: string }): InboxItem {
     issue_priority: "none",
     read: false,
     archived: false,
-    // The live list opens on "Needs you": open requests.
-    request_state: "open",
+    // Updates: rows that report activity, listed per issue. Tests of
+    // "Needs you" set request_state themselves.
+    request_state: null,
     created_at: "2026-11-10T08:00:00Z",
     details: null,
     ...overrides,
@@ -155,7 +156,7 @@ function Harness({ pathname, openKey }: { pathname: string; openKey: string | nu
 function renderSection(
   items: InboxItem[],
   openIssueId: string | null = null,
-  url = openIssueId ? `/acme/inbox?issue=${openIssueId}` : "/acme/issues",
+  url = openIssueId ? `/acme/inbox?view=updates&issue=${openIssueId}` : "/acme/issues",
   tasks: Partial<AgentTask>[] = [],
   snoozed: SnoozedInboxIssue[] = [],
   agents: Pick<Agent, "id" | "owner_id">[] = [],
@@ -205,7 +206,8 @@ beforeEach(() => {
     landing: null,
     heldRows: {},
     leftRowKeyByWorkspace: {},
-    sectionTabByWorkspace: {},
+    // The section opens on Updates, where these rows are listed.
+    sectionTabByWorkspace: { "ws-1": "updates" },
     sectionTabSyncedUrlByWorkspace: {},
     transitionByWorkspace: {},
   });
@@ -236,9 +238,9 @@ describe("InboxSection", () => {
       item({ id: "n3", issue_id: null, title: "Autopilot paused", type: "autopilot_paused", created_at: "2026-11-08T08:00:00Z" }),
     ]);
 
-    expect(screen.getByRole("link", { name: /^Commented/ })).toHaveAttribute("href", "/acme/inbox?issue=issue-a");
-    expect(screen.getByRole("link", { name: /^Assigned/ })).toHaveAttribute("href", "/acme/inbox?issue=issue-b");
-    expect(screen.getByRole("link", { name: /^Autopilot paused/ })).toHaveAttribute("href", "/acme/inbox?issue=n3");
+    expect(screen.getByRole("link", { name: /^Commented/ })).toHaveAttribute("href", "/acme/inbox?view=updates&issue=issue-a");
+    expect(screen.getByRole("link", { name: /^Assigned/ })).toHaveAttribute("href", "/acme/inbox?view=updates&issue=issue-b");
+    expect(screen.getByRole("link", { name: /^Autopilot paused/ })).toHaveAttribute("href", "/acme/inbox?view=updates&issue=n3");
   });
 
   it("marks issues an agent is working on or queued for", () => {
@@ -379,7 +381,7 @@ describe("InboxSection", () => {
     const card = await screen.findByText("Ship it on Friday", { selector: "[data-inbox-card] p" }, { timeout: 2000 });
     const actions = within(card.closest<HTMLElement>("[data-inbox-card]")!);
 
-    expect(actions.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/acme/inbox?issue=issue-a");
+    expect(actions.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/acme/inbox?view=updates&issue=issue-a");
     // Icon-only past Open, so the row fits the card's fixed width in every locale.
     for (const name of ["Mark as read", "Snooze", "Archive"]) {
       expect(actions.getByRole("button", { name })).toHaveTextContent(/^$/);
@@ -446,8 +448,20 @@ describe("InboxSection", () => {
     expect(state.archive).toHaveBeenCalledWith("n1");
   });
 
+  it("lists two questions on one issue as two rows, each opening on its own", () => {
+    useInboxSelectionStore.setState({ sectionTabByWorkspace: { "ws-1": "inbox" } });
+    const { nav } = renderSection([
+      item({ id: "q1", issue_id: "issue-a", title: "Same issue", request_state: "open" }),
+      item({ id: "q2", issue_id: "issue-a", title: "Same issue", request_state: "open", created_at: "2026-11-09T08:00:00Z" }),
+    ]);
+    expect(rows()).toHaveLength(2);
+    fireEvent.click(within(rows()[1]!).getByRole("link"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=q2");
+  });
+
   it("offers no Archive on an open request: it stays until answered", () => {
-    renderSection([item({ id: "n1", issue_id: "issue-a", title: "Asked" })]);
+    useInboxSelectionStore.setState({ sectionTabByWorkspace: { "ws-1": "inbox" } });
+    renderSection([item({ id: "n1", issue_id: "issue-a", title: "Asked", request_state: "open" })]);
     expect(within(rows()[0]!).queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
@@ -550,7 +564,7 @@ describe("InboxSection", () => {
 
   it("collapses from its open tab, and a closed tab opens the section on that list", () => {
     renderSection([item({ id: "n1", issue_id: "issue-a" })]);
-    const inbox = screen.getByRole("tab", { name: /^Needs you/ });
+    const inbox = screen.getByRole("tab", { name: /^Updates/ });
     expect(inbox).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(inbox);
     expect(useSidebarTreeStore.getState().inboxCollapsed).toBe(true);
@@ -562,6 +576,7 @@ describe("InboxSection", () => {
   });
 
   it("names only the open tab on screen, and keeps focus on the tab the arrow keys move to", () => {
+    useInboxSelectionStore.setState({ sectionTabByWorkspace: { "ws-1": "inbox" } });
     renderSection([item({ id: "n1", issue_id: "issue-a" })]);
     const tablist = screen.getByRole("tablist");
     // A closed tab's name is folded away, still naming the tab for a screen reader.
@@ -602,7 +617,7 @@ describe("InboxSection", () => {
   it("is the whole list on a wide screen: no link out to another one, and a plain line when empty", () => {
     const { unmount } = renderSection([item({ id: "n1", issue_id: "issue-a", title: "Only one" })]);
     expect(screen.queryByRole("link", { name: "All notifications" })).toBeNull();
-    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/acme/inbox?issue=issue-a"]);
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/acme/inbox?view=updates&issue=issue-a"]);
     unmount();
 
     renderSection([]);
@@ -614,7 +629,7 @@ describe("InboxSection", () => {
   it("links to the full list on a phone, where the sidebar sits behind a drawer", () => {
     state.compact = true;
     const { unmount } = renderSection([item({ id: "n1", issue_id: "issue-a" })]);
-    expect(screen.getByRole("link", { name: "All notifications" })).toHaveAttribute("href", "/acme/inbox");
+    expect(screen.getByRole("link", { name: "All notifications" })).toHaveAttribute("href", "/acme/inbox?view=updates");
     unmount();
 
     renderSection([], null, "/acme/inbox");
@@ -628,7 +643,7 @@ describe("InboxSection", () => {
         item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" }),
       ],
       null,
-      "/acme/inbox?issue=n1",
+      "/acme/inbox?view=updates&issue=n1",
     );
     expect(screen.getByRole("link", { name: /^Autopilot paused/ })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("link", { name: /^Other one/ })).not.toHaveAttribute("aria-current");
@@ -727,7 +742,7 @@ describe("InboxSection", () => {
         item({ id: "n2", issue_id: "issue-b", title: "Next one", read: true, created_at: "2026-11-09T08:00:00Z" }),
       ],
       "issue-a",
-      "/acme/inbox?issue=issue-a",
+      "/acme/inbox?view=updates&issue=issue-a",
     );
 
     fireEvent.contextMenu(rows()[0]!.firstElementChild!);
@@ -740,7 +755,7 @@ describe("InboxSection", () => {
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(state.deleteInbox).toHaveBeenCalledWith("n1"));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-b");
   });
 
   it("offers right-click unarchive and delete on archived sidebar rows", async () => {
@@ -1084,9 +1099,9 @@ describe("InboxSection", () => {
       );
       expect(await screen.findByRole("link", { name: /^Archived one/ })).toHaveAttribute("aria-current", "page");
 
-      fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^Updates/ }));
       expect(nav.replace).not.toHaveBeenCalled();
-      expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("tab", { name: /^Updates/ })).toHaveAttribute("aria-selected", "true");
       expect(screen.getByRole("link", { name: /^Live one/ })).not.toHaveAttribute("aria-current");
 
       fireEvent.click(screen.getByRole("tab", { name: /^Archived/ }));
@@ -1129,7 +1144,7 @@ describe("InboxSection", () => {
           },
         ],
       );
-      fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^Updates/ }));
       expect(second.nav.replace).not.toHaveBeenCalled();
       expect(screen.getByRole("link", { name: /^Live one/ })).toBeInTheDocument();
     } finally {
@@ -1219,7 +1234,7 @@ describe("InboxSection with every row shown", () => {
     client.setQueryData(agentTaskSnapshotOptions("ws-1").queryKey, []);
     return renderWithI18n(
       <QueryClientProvider client={client}>
-        <NavigationProvider value={adapter(openIssueId ? `/acme/inbox?issue=${openIssueId}` : "/acme/issues")}>
+        <NavigationProvider value={adapter(openIssueId ? `/acme/inbox?view=updates&issue=${openIssueId}` : "/acme/issues")}>
           <PanelBody>
             {above}
             <Harness pathname={openIssueId ? "/acme/inbox" : "/acme/issues"} openKey={openIssueId} />
@@ -1434,7 +1449,7 @@ describe("InboxSection kept open row while an agent works", () => {
     const { client } = renderSection(
       [first, second],
       "issue-a",
-      "/acme/inbox?issue=issue-a",
+      "/acme/inbox?view=updates&issue=issue-a",
       [{ id: "t1", issue_id: "issue-a", agent_id: "agent-1", status: "running" }],
     );
     // The open issue is auto-archived while its agent runs.

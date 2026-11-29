@@ -1,15 +1,16 @@
 import type { InboxItem } from "../types";
+import { inboxRowKey } from "./open-row";
 import { inboxRowTime } from "./snooze";
 
 function byNewest(a: InboxItem, b: InboxItem): number {
   return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
 }
 
-/** Notifications grouped by issue (`issue_id ?? id`), each group newest first. */
+/** Notifications grouped by row (`inboxRowKey`: their issue, unless a row of their own), each group newest first. */
 export function groupInboxRows(items: readonly InboxItem[]): InboxItem[][] {
   const groups = new Map<string, InboxItem[]>();
   for (const item of items) {
-    const key = item.issue_id ?? item.id;
+    const key = inboxRowKey(item);
     const group = groups.get(key);
     if (group) group.push(item);
     else groups.set(key, [item]);

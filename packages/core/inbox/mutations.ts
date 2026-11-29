@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { isOpenRequest } from "./requests";
+import { isOpenRequest, ownsInboxRow } from "./requests";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { inboxKeys, mapArchivedInboxCache, patchArchivedInboxCaches, type ArchivedInboxCache } from "./queries";
@@ -151,12 +151,13 @@ export function useArchiveInbox() {
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
-      // Archive all items for the same issue (same behavior as store)
+      // Archive the row's group: its issue's items, or only itself when it is
+      // a row of its own. An open request is never archived.
       const target = prev?.find((i) => i.id === id);
-      const issueId = target?.issue_id;
+      const issueId = target && !ownsInboxRow(target) ? target.issue_id : null;
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
         old?.map((item) =>
-          (item.id === id || (issueId && item.issue_id === issueId)) && !isOpenRequest(item)
+          (item.id === id || (issueId && item.issue_id === issueId && !ownsInboxRow(item))) && !isOpenRequest(item)
             ? { ...item, archived: true }
             : item,
         ),
@@ -270,7 +271,7 @@ export function useUnsubscribeArchiveInbox(callbacks: UnsubscribeArchiveCallback
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) => (item.issue_id === issueId && !isOpenRequest(item) ? { ...item, archived: true } : item)),
+        old?.map((item) => (item.issue_id === issueId && !ownsInboxRow(item) ? { ...item, archived: true } : item)),
       );
       return { prev };
     },

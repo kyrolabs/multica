@@ -9,7 +9,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import type { Project } from "@multica/core/types";
 import { useNavigation } from "../../navigation";
 import { AutoArchivePromptDialog } from "../../inbox/components/auto-archive-prompt-dialog";
-import { inboxTabFromParam } from "../../inbox/components/inbox-view";
+import { inboxTabFromParam, isLiveInboxTab } from "../../inbox/components/inbox-view";
 import { ProjectIcon } from "../../projects/components/project-icon";
 import { useT } from "../../i18n";
 import { PanelBody, PanelCount, PanelHeader, PanelLink, PanelList, PanelSection, isPathWithin } from "../panel-nav";
@@ -41,7 +41,7 @@ export function GuestWorkPanel() {
 
   // The live notification open on the Inbox page beside the section.
   const inboxOpenKey =
-    pathname === p.inbox() && inboxTabFromParam(searchParams.get("view")) === "inbox"
+    pathname === p.inbox() && isLiveInboxTab(inboxTabFromParam(searchParams.get("view")))
       ? searchParams.get("issue")
       : null;
   const inboxRows = useInboxSectionRows(wsId, inboxOpenKey);

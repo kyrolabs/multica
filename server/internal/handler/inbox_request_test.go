@@ -108,6 +108,7 @@ func TestArchiveLockKeepsOpenRequests(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
+		ownRow  bool // the row archived is the request, a row of its own: its issue's updates stay
 		prepare func(f requestFixture)
 		archive func(f requestFixture, openID, updateID string) *testutil.Response
 	}{
@@ -115,7 +116,7 @@ func TestArchiveLockKeepsOpenRequests(t *testing.T) {
 			req := inboxRequest(http.MethodPost, "/api/inbox/"+updateID+"/archive", f.workspaceID)
 			return testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", updateID))
 		}},
-		{name: "single archive of the request itself", archive: func(f requestFixture, openID, _ string) *testutil.Response {
+		{name: "single archive of the request itself", ownRow: true, archive: func(f requestFixture, openID, _ string) *testutil.Response {
 			req := inboxRequest(http.MethodPost, "/api/inbox/"+openID+"/archive", f.workspaceID)
 			return testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", openID))
 		}},
@@ -142,8 +143,8 @@ func TestArchiveLockKeepsOpenRequests(t *testing.T) {
 			if archived(t, openID) {
 				t.Fatal("the open request was archived")
 			}
-			if !archived(t, updateID) {
-				t.Fatal("the update next to it was not archived")
+			if archived(t, updateID) == tc.ownRow {
+				t.Fatalf("update archived = %v, want %v", archived(t, updateID), !tc.ownRow)
 			}
 		})
 	}
@@ -392,5 +393,35 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 			tx.QueryRow(ctx, `SELECT type || ' ' || details::text FROM inbox_item WHERE id = $1`, id).Scan(&notifType)
 			t.Errorf("%s: request_state = %q, want %q", notifType, got, want)
 		}
+	}
+}
+
+// An answered request is a row of its own: archiving its issue's update (or
+// archiving when you handle the issue) leaves it, and archiving it takes only
+// itself.
+func TestAnsweredRequestOutlivesIssueArchive(t *testing.T) {
+	f := newRequestFixture(t)
+	answered := f.row(t, "mentioned", "answered", true, `{"mention_via":"member"}`)
+	thanks := f.row(t, "new_comment", "", false, "")
+	archive := func(id string) {
+		req := inboxRequest(http.MethodPost, "/api/inbox/"+id+"/archive", f.workspaceID)
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", id)).Want(http.StatusOK)
+	}
+	archive(thanks)
+	if archived(t, answered) {
+		t.Fatal("archiving the later update archived the answer")
+	}
+	if _, err := testHandler.Queries.ArchiveInboxByIssue(context.Background(), db.ArchiveInboxByIssueParams{
+		WorkspaceID: parseUUID(f.workspaceID), RecipientType: "member", RecipientID: parseUUID(testUserID), IssueID: parseUUID(f.issueID),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if archived(t, answered) {
+		t.Fatal("the automatic archive took the answer")
+	}
+	other := f.row(t, "new_comment", "", false, "")
+	archive(answered)
+	if !archived(t, answered) || archived(t, other) {
+		t.Fatalf("archiving the answer: answer archived=%v, update archived=%v", archived(t, answered), archived(t, other))
 	}
 }

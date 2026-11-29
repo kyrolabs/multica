@@ -111,7 +111,7 @@ export function resolveDetailItem(
   detailKey: string,
 ): InboxItem | null {
   const byKey = (key: string) =>
-    visibleItems.find((i) => (i.issue_id ?? i.id) === key) ?? null;
+    visibleItems.find((i) => inboxRowKey(i) === key) ?? null;
   const deferred = detailKey ? byKey(detailKey) : null;
   if (deferred) return deferred;
   // No stale row to hold: either the pane is empty (nothing selected yet) or

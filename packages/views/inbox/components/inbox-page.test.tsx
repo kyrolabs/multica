@@ -158,7 +158,7 @@ vi.mock("../../issues/components/issue-detail", () => ({
 
 const replace = vi.fn();
 const push = vi.fn();
-let searchParams = new URLSearchParams();
+let searchParams = new URLSearchParams("view=updates");
 
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ searchParams, replace, push }),
@@ -284,8 +284,9 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
     issue_priority: null,
     read: true,
     archived: false,
-    // The live list opens on "Needs you": open requests.
-    request_state: "open",
+    // Updates: rows that report activity, listed per issue. Tests of
+    // "Needs you" set request_state themselves.
+    request_state: null,
     created_at: "2026-06-15T08:00:00Z",
     details: null,
     ...overrides,
@@ -313,7 +314,7 @@ function reset() {
   activeFailure.retrying = false;
   activeFailure.refetch.mockClear();
   queryCalls.length = 0;
-  searchParams = new URLSearchParams();
+  searchParams = new URLSearchParams("view=updates");
   replace.mockClear();
   push.mockClear();
   markReadMutate.mockReset();
@@ -365,8 +366,9 @@ describe("InboxPage", () => {
   it("opens an open request at the top, on its answer card, not at its comment", () => {
     reset();
     layout.width = PHONE;
-    searchParams = new URLSearchParams("issue=issue-1");
-    listData.active = [item({ id: "ask", type: "mentioned", details: { comment_id: "question" } })];
+    // A request is a row of its own, keyed by its id.
+    searchParams = new URLSearchParams("issue=ask");
+    listData.active = [item({ id: "ask", type: "mentioned", request_state: "open", details: { comment_id: "question" } })];
     render(<InboxPage />);
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
   });
@@ -429,7 +431,7 @@ describe("InboxPage", () => {
   it("opens a notification the Work panel offered despite a type filter", () => {
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=quick-failed");
+    searchParams = new URLSearchParams("view=updates&issue=quick-failed");
     listData.active = [item({ id: "quick-failed", issue_id: null, type: "quick_create_failed", title: "Review quick-create failure" })];
     useInboxFilterStore.getState().toggleFilterValue("workspace-1", "type", "mentions");
     render(<InboxPage />);
@@ -456,7 +458,7 @@ describe("InboxPage", () => {
   it.each([false, true])("enabling idle closes an already busy notification with unread pin=%s", (unreadOnly) => {
     reset();
     layout.width = PHONE;
-    searchParams = new URLSearchParams("issue=busy-issue");
+    searchParams = new URLSearchParams("view=updates&issue=busy-issue");
     listData.active = [item({ id: "busy-row", issue_id: "busy-issue", read: !unreadOnly })];
     listData.tasks = [{ id: "task-a", agent_id: "agent-1", issue_id: "busy-issue", status: "running" }] as AgentTask[];
     if (unreadOnly) useInboxFilterStore.getState().toggleUnreadOnly("workspace-1");
@@ -470,13 +472,13 @@ describe("InboxPage", () => {
     act(() => useInboxFilterStore.getState().setAgent("workspace-1", "idle"));
 
     expect(screen.queryByTestId("issue-detail")).toBeNull();
-    expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates");
   });
 
   it("enabling unread closes a read notification pinned by idle", () => {
     reset();
     layout.width = PHONE;
-    searchParams = new URLSearchParams("issue=idle-issue");
+    searchParams = new URLSearchParams("view=updates&issue=idle-issue");
     listData.active = [item({ id: "read-row", issue_id: "idle-issue", read: true })];
     useInboxFilterStore.getState().setAgent("workspace-1", "idle");
     render(<InboxPage />);
@@ -490,7 +492,7 @@ describe("InboxPage", () => {
   it("re-enabling idle evaluates current activity after disabling it", () => {
     reset();
     layout.width = PHONE;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [item({ id: "was-idle", issue_id: "issue-a", read: true })];
     useInboxFilterStore.getState().setAgent("workspace-1", "idle");
     const { rerender } = render(<InboxPage />);
@@ -543,7 +545,7 @@ describe("InboxPage", () => {
     layout.width = width;
     activeFailure.failed = true;
     activeFailure.retrying = true;
-    searchParams = new URLSearchParams("issue=issue-1");
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
 
     render(<InboxPage />);
 
@@ -579,7 +581,7 @@ describe("InboxPage", () => {
     unmount();
 
     reset();
-    searchParams = new URLSearchParams("issue=issue-1");
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [item()];
     render(<InboxPage />);
     expect(host()?.crumb).toBeUndefined();
@@ -837,6 +839,7 @@ describe("InboxPage", () => {
 
   it("switches between the tabs from a phone's header", () => {
     reset();
+    searchParams = new URLSearchParams();
     listData.active = [item({ id: "active-1", issue_id: "issue-1" })];
     listData.archived = [item({ id: "archived-1", archived: true })];
     render(<InboxPage />);
@@ -899,7 +902,7 @@ describe("InboxPage", () => {
     // row the reader marks unread while it is open must not be read again.
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-1");
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [item()];
 
     render(<InboxPage />);
@@ -930,14 +933,14 @@ describe("InboxPage", () => {
     render(<InboxPage />);
     fireEvent.click(screen.getByTestId("row"));
 
-    expect(push).toHaveBeenCalledWith("/acme/inbox?issue=issue-3");
+    expect(push).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-3");
     expect(replace).not.toHaveBeenCalled();
     expect(screen.getByTestId("issue-detail")).toHaveTextContent("issue-3");
   });
 
   it("hands a phone issue detail the nav trigger for every state it draws", () => {
     reset();
-    searchParams = new URLSearchParams("issue=issue-1");
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [item()];
     const { unmount } = render(<InboxPage />);
     // The loading and not-found states draw only this slot, so it carries the
@@ -947,7 +950,7 @@ describe("InboxPage", () => {
 
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-1");
+    searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [item()];
     render(<InboxPage />);
     expect(issueDetailProps.at(-1)?.leadingAction).toBeUndefined();
@@ -1037,7 +1040,7 @@ describe("InboxPage", () => {
     // looked like it only made the notification disappear.
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [
       item({ id: "inbox-a", issue_id: "issue-a", read: false }),
     ];
@@ -1061,7 +1064,7 @@ describe("InboxPage", () => {
     // idle filter on, that would drop the row the user is working in.
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [
       item({ id: "inbox-a", issue_id: "issue-a", read: true }),
       item({ id: "inbox-b", issue_id: "issue-b", read: true }),
@@ -1081,7 +1084,7 @@ describe("InboxPage", () => {
 
   it("keeps a phone's open notification in place once it is archived some other way", () => {
     reset();
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [
       item({ id: "inbox-a", issue_id: "issue-a" }),
       item({ id: "inbox-b", issue_id: "issue-b" }),
@@ -1101,7 +1104,7 @@ describe("InboxPage", () => {
     // no-op.
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [
       item({ id: "inbox-a", issue_id: "issue-a", read: false }),
     ];
@@ -1121,7 +1124,7 @@ describe("InboxPage", () => {
     // later is a fresh open and must behave like any other.
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [
       item({ id: "inbox-a", issue_id: "issue-a", read: false }),
       item({ id: "inbox-b", issue_id: "issue-b", read: false }),
@@ -1130,10 +1133,10 @@ describe("InboxPage", () => {
     const { rerender } = render(<InboxPage />);
     act(() => inboxCommands().markUnread("inbox-a"));
 
-    searchParams = new URLSearchParams("issue=issue-b");
+    searchParams = new URLSearchParams("view=updates&issue=issue-b");
     rerender(<InboxPage />);
     markReadMutate.mockClear();
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     rerender(<InboxPage />);
 
     expect(markReadMutate).toHaveBeenCalledWith("inbox-a", expect.anything());
@@ -1159,7 +1162,7 @@ describe("InboxPage", () => {
     // page shows the notification picked there and keeps no list of its own.
     reset();
     layout.width = width;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [item({ id: "inbox-a", issue_id: "issue-a" })];
 
     render(<InboxPage />);
@@ -1180,7 +1183,7 @@ describe("InboxPage", () => {
   function renderWithOpenItem() {
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=inbox-a");
+    searchParams = new URLSearchParams("view=updates&issue=inbox-a");
     listData.active = [item({ id: "inbox-a", issue_id: null, type: "quick_create_failed" })];
     return render(<InboxPage />);
   }
@@ -1221,7 +1224,7 @@ describe("InboxPage", () => {
     it("leaves the selection on the next notification", () => {
       reset();
       layout.width = DESKTOP;
-      searchParams = new URLSearchParams("issue=inbox-a");
+      searchParams = new URLSearchParams("view=updates&issue=inbox-a");
       listData.active = [
         item({ id: "inbox-a", issue_id: null, type: "quick_create_failed" }),
         item({ id: "inbox-b", issue_id: "issue-b" }),
@@ -1231,7 +1234,7 @@ describe("InboxPage", () => {
       replace.mockClear();
       pressArchiveKey();
 
-      expect(replace).toHaveBeenCalledWith("/acme/inbox?issue=issue-b");
+      expect(replace).toHaveBeenCalledWith("/acme/inbox?view=updates&issue=issue-b");
     });
 
     it("does not fire while typing in an editable control", () => {
@@ -1307,7 +1310,7 @@ describe("InboxPage", () => {
     it("leaves an issue's notification to the issue's own bar", () => {
       reset();
       layout.width = DESKTOP;
-      searchParams = new URLSearchParams("issue=issue-a");
+      searchParams = new URLSearchParams("view=updates&issue=issue-a");
       listData.active = [item({ id: "inbox-a", issue_id: "issue-a" })];
       render(<InboxPage />);
       pressArchiveKey();
@@ -1413,15 +1416,15 @@ describe("InboxPage", () => {
 
     // Nothing selected yet: J opens the first notification.
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
-    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
+    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates&issue=issue-a");
 
     // J advances to the next row; K moves back to the previous row.
     fireEvent.keyDown(document, { key: "j", code: "KeyJ" });
-    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-b");
+    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates&issue=issue-b");
     expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("next");
 
     fireEvent.keyDown(document, { key: "k", code: "KeyK" });
-    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?issue=issue-a");
+    expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates&issue=issue-a");
     expect(useInboxSelectionStore.getState().transitionByWorkspace["workspace-1"]?.direction).toBe("prev");
 
     // Clamps at the start of the list.
@@ -1433,7 +1436,7 @@ describe("InboxPage", () => {
   it("toggles unread and read on the open notification with U without auto-read reverting it", () => {
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [
       item({ id: "inbox-a", issue_id: "issue-a", read: true }),
     ];
@@ -1458,7 +1461,7 @@ describe("InboxPage", () => {
   it("clears the manual-unread guard on unmount so reopening the notification marks it read again", () => {
     reset();
     layout.width = DESKTOP;
-    searchParams = new URLSearchParams("issue=issue-a");
+    searchParams = new URLSearchParams("view=updates&issue=issue-a");
     listData.active = [item({ id: "inbox-a", issue_id: "issue-a", read: true })];
 
     const first = render(<InboxPage />);

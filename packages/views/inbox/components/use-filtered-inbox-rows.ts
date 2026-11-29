@@ -94,7 +94,7 @@ export function useFilteredInboxRows(
   );
   const { rows, kept } = useKeptOpenInboxRow(
     wsId,
-    split === "requests" ? INBOX_SECTION_LIST : `${INBOX_SECTION_LIST}:${split}`,
+    INBOX_SECTION_LIST,
     filtered,
     // The whole live Inbox: a request answered while open moved to Updates,
     // it did not leave the Inbox, so it stays in place like a filtered row.

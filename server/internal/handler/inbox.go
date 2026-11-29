@@ -498,8 +498,9 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 		}
 		item, count = archived, changedCount(!prev.Archived)
 	}
-	// Archive all sibling inbox items for the same issue (issue-level archive)
-	if item.IssueID.Valid {
+	// Archive all sibling inbox items for the same issue (issue-level archive),
+	// unless the row is one of its own (an open or answered request).
+	if item.IssueID.Valid && !inbox.OwnRow(prev) {
 		siblings, _ := h.Queries.ArchiveInboxByIssue(r.Context(), db.ArchiveInboxByIssueParams{
 			WorkspaceID:   item.WorkspaceID,
 			RecipientType: item.RecipientType,

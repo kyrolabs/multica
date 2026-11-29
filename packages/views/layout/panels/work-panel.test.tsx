@@ -266,7 +266,7 @@ beforeEach(() => {
   useInboxSelectionStore.setState({
     heldRows: {},
     leftRowKeyByWorkspace: {},
-    sectionTabByWorkspace: {},
+    sectionTabByWorkspace: { "ws-1": "updates" },
     sectionTabSyncedUrlByWorkspace: {},
   });
   apiMock.listIssueTableRows.mockResolvedValue({
@@ -295,8 +295,8 @@ function inboxItem(issue: Issue): InboxItem {
     issue_priority: "none",
     read: false,
     archived: false,
-    // The live list opens on "Needs you": open requests.
-    request_state: "open",
+    // An update: listed per issue on the Updates tab.
+    request_state: null,
     created_at: "2026-11-10T08:00:00Z",
     details: null,
   };
@@ -351,7 +351,7 @@ describe("WorkPanel Inbox highlight", () => {
     renderPanel(`/acme/issues/${ISSUE.id}`, [], [], [], [inboxItem(ISSUE)]);
 
     const row = await within(await waitFor(inInbox)).findByRole("link", { name: INBOX_ROW_NAME });
-    expect(row).toHaveAttribute("href", `/acme/inbox?issue=${ISSUE.id}`);
+    expect(row).toHaveAttribute("href", `/acme/inbox?view=updates&issue=${ISSUE.id}`);
     expect(row).not.toHaveAttribute("aria-current");
   });
 
@@ -838,7 +838,7 @@ describe("KeptRowsRelease Inbox Zero undo", () => {
   });
 
   it("releases a held live Inbox row when opening the same issue in Archived, so switching back to Inbox does not ghost it", () => {
-    const qc = renderPanel(`/acme/inbox?issue=${ISSUE.id}`, [], [], [], [inboxItem(ISSUE)]);
+    const qc = renderPanel(`/acme/inbox?view=updates&issue=${ISSUE.id}`, [], [], [], [inboxItem(ISSUE)]);
     expect(screen.getByRole("link", { name: INBOX_ROW_NAME })).toHaveAttribute("aria-current", "page");
     expect(useInboxSelectionStore.getState().heldRows["ws-1:section"]?.key).toBe(ISSUE.id);
 
@@ -851,7 +851,7 @@ describe("KeptRowsRelease Inbox Zero undo", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open archived issue" }));
     expect(useInboxSelectionStore.getState().heldRows["ws-1:section"]).toBeUndefined();
 
-    fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Updates/ }));
     expect(screen.queryByRole("link", { name: INBOX_ROW_NAME })).toBeNull();
   });
 
@@ -859,11 +859,11 @@ describe("KeptRowsRelease Inbox Zero undo", () => {
     renderPanel(`/acme/inbox?view=archived&issue=${ISSUE.id}`, [], [], [], [inboxItem(OTHER)]);
     expect(screen.getByRole("tab", { name: /^Archived/ })).toHaveAttribute("aria-selected", "true");
 
-    fireEvent.click(screen.getByRole("tab", { name: /^Needs you/ }));
-    expect(screen.getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(screen.getByRole("tab", { name: /^Updates/ }));
+    expect(screen.getByRole("tab", { name: /^Updates/ })).toHaveAttribute("aria-selected", "true");
 
     fireEvent.click(screen.getByRole("button", { name: "Open peek" }));
     const peek = screen.getByTestId("peek");
-    expect(within(peek).getByRole("tab", { name: /^Needs you/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(peek).getByRole("tab", { name: /^Updates/ })).toHaveAttribute("aria-selected", "true");
   });
 });

@@ -121,7 +121,7 @@ export const INBOX_LIST = "inbox";
  */
 export function useInboxSectionRows(wsId: string | undefined, openKey: string | null) {
   // The section's tab picks the part of the live Inbox: "Needs you" or "Updates".
-  const sectionTab = useInboxSelectionStore((s) => s.sectionTabByWorkspace[wsId ?? ""] ?? "inbox");
+  const sectionTab = useInboxSectionTab(wsId ?? "");
   const list = useFilteredInboxRows(wsId ?? "", openKey, true, inboxTabSplit(sectionTab));
   const { rows } = list;
   const limit = useSidebarTreeStore((s) => s.inboxSettings.limit);
@@ -149,6 +149,22 @@ export function useInboxSectionRows(wsId: string | undefined, openKey: string | 
 }
 
 type InboxSectionRows = ReturnType<typeof useInboxSectionRows>;
+
+/**
+ * The section's open tab: the Inbox page's while its URL is new to the
+ * section, else the one last chosen in the section. InboxSection keeps the
+ * stored tab in step with the page.
+ */
+function useInboxSectionTab(wsId: string): InboxTab {
+  const p = useWorkspacePaths();
+  const { pathname, searchParams } = useNavigation();
+  const onInboxPage = pathname === p.inbox();
+  const pageTab = inboxTabFromParam(searchParams.get("view"));
+  const inboxUrl = onInboxPage ? `${pageTab}:${searchParams.get("issue") ?? ""}` : null;
+  const storedTab = useInboxSelectionStore((s) => s.sectionTabByWorkspace[wsId] ?? "inbox");
+  const syncedUrl = useInboxSelectionStore((s) => s.sectionTabSyncedUrlByWorkspace[wsId]);
+  return onInboxPage && syncedUrl !== inboxUrl ? pageTab : storedTab;
+}
 
 /**
  * The Work panel's Inbox: its three lists as tabs in the header, the live

@@ -1,5 +1,6 @@
 "use client";
 
+import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { useCallback, useMemo } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
@@ -193,7 +194,7 @@ function useInboxReturnHref(href: string, wsId: string | undefined): string {
     const params = new URLSearchParams(href.slice(queryAt + 1));
     const key = params.get("issue");
     if (!key || params.has("view")) return href;
-    if (deduplicateInboxItems(items).some((item) => (item.issue_id ?? item.id) === key)) return href;
+    if (deduplicateInboxItems(items).some((item) => inboxRowKey(item) === key)) return href;
     params.delete("issue");
     const query = params.toString();
     const path = href.slice(0, queryAt);

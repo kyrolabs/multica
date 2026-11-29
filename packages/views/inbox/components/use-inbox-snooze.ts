@@ -1,5 +1,7 @@
 "use client";
 
+import { inboxRowKey } from "@multica/core/inbox/open-row";
+import type { InboxItem } from "@multica/core/types";
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -48,10 +50,10 @@ export function useInboxSnooze() {
   );
 
   const snooze = useCallback(
-    (item: { id: string; issue_id?: string | null; read?: boolean }, until: Date) => {
+    (item: { id: string; issue_id?: string | null; read?: boolean; request_state?: InboxItem["request_state"] }, until: Date) => {
       const wasRead = item.read === true;
       const previous = cachedInboxSnoozedUntil(qc, wsId, item.id);
-      const key = item.issue_id ?? item.id;
+      const key = inboxRowKey({ ...item, issue_id: item.issue_id ?? null });
       const undo = () => {
         returnRow(key);
         if (previous && previous.getTime() > Date.now()) {

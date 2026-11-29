@@ -248,9 +248,14 @@ WHERE item.workspace_id = target.workspace_id
            AND item.request_state IS DISTINCT FROM 'answered'));
 
 -- name: ArchiveInboxByIssue :execrows
+-- The issue's group: an open or answered request is a row of its own
+-- (inbox.OwnRow), so the issue-level archive (a row's siblings, archiving
+-- when you handle an issue) leaves it. An answered request stays in the inbox
+-- until its own row is archived, where its answer is easy to find.
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND request_state IS DISTINCT FROM 'open';
+  AND request_state IS DISTINCT FROM 'open'
+  AND request_state IS DISTINCT FROM 'answered';
 
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main

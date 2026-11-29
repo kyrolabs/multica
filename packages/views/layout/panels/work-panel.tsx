@@ -15,7 +15,7 @@ import { projectListOptions } from "@multica/core/projects/queries";
 import type { Project } from "@multica/core/types";
 import { resolveClickIntent, useHeldUntilArrival, useNavigation } from "../../navigation";
 import { AutoArchivePromptDialog } from "../../inbox/components/auto-archive-prompt-dialog";
-import { inboxTabFromParam } from "../../inbox/components/inbox-view";
+import { inboxTabFromParam, isLiveInboxTab } from "../../inbox/components/inbox-view";
 import { IssueContextMenuProvider } from "../../issues/actions";
 import { useIssueViewActions } from "../../issue-views/use-view-actions";
 import { useT } from "../../i18n";
@@ -71,7 +71,7 @@ export function KeptRowsRelease() {
   // not hold or ghost rows in the live Inbox list.
   const onInbox = pathname === p.inbox();
   const pageKey = onInbox ? searchParams.get("issue") : null;
-  const inboxKey = onInbox && inboxTabFromParam(searchParams.get("view")) === "inbox" ? pageKey : null;
+  const inboxKey = onInbox && isLiveInboxTab(inboxTabFromParam(searchParams.get("view"))) ? pageKey : null;
   const wasOnInbox = useRef(false);
   useLayoutEffect(() => {
     if (wsId && !onInbox) useInboxSelectionStore.getState().clearSectionTabSync(wsId);
@@ -136,7 +136,7 @@ export function WorkPanel() {
   // Inbox row opens there, so an issue page — or an archived/snoozed item — is
   // never a live Inbox row.
   const inboxOpenKey =
-    pathname === p.inbox() && inboxTabFromParam(searchParams.get("view")) === "inbox"
+    pathname === p.inbox() && isLiveInboxTab(inboxTabFromParam(searchParams.get("view")))
       ? searchParams.get("issue")
       : null;
   const inboxRows = useInboxSectionRows(wsId, inboxOpenKey);

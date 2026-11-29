@@ -1,4 +1,5 @@
 import { toDateOnly } from "../issues/date";
+import { inboxRowKey } from "./open-row";
 import {
   DUE_DATE_FILTERS,
   FILTER_NONE_VALUE,
@@ -573,7 +574,7 @@ export function filterInboxItems(
     if (group[0] && isInboxItemSnoozed(group[0], now.getTime())) continue;
     const row = group.find((item) => passes(tests.notification, item));
     if (!row || !passes(tests.issue, row)) continue;
-    const key = row.issue_id ?? row.id;
+    const key = inboxRowKey(row);
     const matchesUnread =
       !filters.unreadOnly ||
       row.read !== true ||

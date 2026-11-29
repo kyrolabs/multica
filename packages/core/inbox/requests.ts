@@ -5,8 +5,18 @@ import type { InboxItem } from "../types";
  * inbox until it is answered or closed: reading it does not end it, and no
  * archive touches it.
  */
-export function isOpenRequest(item: Pick<InboxItem, "request_state">): boolean {
+export function isOpenRequest(item: Partial<Pick<InboxItem, "request_state">>): boolean {
   return item.request_state === "open";
+}
+
+/**
+ * Whether the notification is a row of its own rather than one of its issue's
+ * group: an open request, so a second question on the issue is a second row,
+ * and an answered one, so a later update does not hide the answer. Two
+ * questions in one comment are still one notification, so one row.
+ */
+export function ownsInboxRow(item: Partial<Pick<InboxItem, "request_state">>): boolean {
+  return item.request_state === "open" || item.request_state === "answered";
 }
 
 /** Which part of the live Inbox a list shows: open requests, or every other row. */

@@ -1,5 +1,6 @@
 "use client";
 
+import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { docDetailOptions, docTreeOptions } from "@multica/core/docs";
 import { useMemo } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
@@ -106,7 +107,7 @@ function useTabEntityData(subject: TabSubject, wsId: string, fetch: boolean): Re
   const inboxItem =
     subject.kind === "inbox" && subject.selectedKey
       ? (activeInboxList?.find(
-          (i) => (i.issue_id ?? i.id) === subject.selectedKey,
+          (i) => inboxRowKey(i) === subject.selectedKey,
         ) ?? null)
       : null;
 

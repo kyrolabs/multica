@@ -600,7 +600,7 @@ export function InboxPage() {
     setHighlightRequestToken((token) => token + 1);
   }
   const handleSelect = (item: InboxItem) => {
-    const nextKey = item.issue_id ?? item.id;
+    const nextKey = inboxRowKey(item);
     // Every click on a notification row is a fresh deep-link intent: clear
     // the "highlight already landed" memento entry so the comment jump runs
     // again even if this issue's detail was opened (and its landing

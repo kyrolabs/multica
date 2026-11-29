@@ -1,4 +1,5 @@
 "use client";
+import { inboxRowKey } from "../inbox/open-row";
 import { docKeys } from "../docs/queries";
 import { applyDocUpdated } from "../docs/realtime";
 
@@ -651,7 +652,7 @@ export async function handleInboxNew(
   const payload: SystemNotificationPayload = {
     slug: slug ?? "",
     itemId: item.id,
-    issueKey: item.issue_id ?? item.id,
+    issueKey: inboxRowKey(item),
     title: item.title,
     body: item.body ?? "",
   };

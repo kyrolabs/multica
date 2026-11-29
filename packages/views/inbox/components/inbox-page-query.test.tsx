@@ -36,7 +36,7 @@ vi.mock("../../issues/components/issue-detail", () => ({
 }));
 const replace = vi.fn();
 const push = vi.fn();
-let searchParams = new URLSearchParams();
+let searchParams = new URLSearchParams("view=updates");
 vi.mock("../../navigation", () => ({
   useNavigation: () => ({ searchParams, replace, push }),
   useReportNavigating: () => {},
@@ -72,7 +72,7 @@ function item(overrides: Partial<InboxItem> = {}): InboxItem {
     recipient_id: "member-1", actor_type: "agent", actor_id: "agent-1",
     type: "new_comment", severity: "info", issue_id: "issue-a",
     title: "Issue title", body: null, issue_status: "todo", issue_priority: "high",
-    read: false, archived: false, request_state: "open", created_at: "2026-06-15T08:00:00Z", details: null,
+    read: false, archived: false, request_state: null, created_at: "2026-06-15T08:00:00Z", details: null,
     ...overrides,
   };
 }
@@ -85,7 +85,7 @@ beforeEach(() => {
     queries: { retry: false, staleTime: Infinity, gcTime: 0 },
     mutations: { retry: false },
   } });
-  searchParams = new URLSearchParams();
+  searchParams = new URLSearchParams("view=updates");
   replace.mockClear();
   push.mockClear();
   detailUnmounted.mockClear();
@@ -137,17 +137,17 @@ it("clears a remembered selection after leaving Inbox, archiving the read notifi
   // Cmd+K archive-all-read outside Inbox, or an archive on another client.
   rows = [];
   qc.removeQueries({ queryKey: inboxKeys.list("workspace-1") });
-  searchParams = new URLSearchParams("issue=issue-a");
+  searchParams = new URLSearchParams("view=updates&issue=issue-a");
   replace.mockClear();
   renderPage();
 
-  await waitFor(() => expect(replace).toHaveBeenLastCalledWith("/acme/inbox"));
+  await waitFor(() => expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates"));
   expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-a");
 });
 
 it.each(["inbox", "archived"])("preserves an unknown shared link in %s", async (view) => {
   useInboxFilterStore.setState({ filtersByWorkspace: {} });
-  searchParams = new URLSearchParams(view === "archived" ? "view=archived" : "");
+  searchParams = new URLSearchParams(view === "archived" ? "view=archived" : "view=updates");
   searchParams.set("issue", "shared-issue");
   setApiInstance({
     listInbox: async () => [],
@@ -181,11 +181,11 @@ it("remembers workspace A after visiting workspace B and losing A's cached notif
   qc.removeQueries({ queryKey: inboxKeys.list("workspace-1") });
   workspaceId = "workspace-1";
   rows = [];
-  searchParams = new URLSearchParams("issue=issue-a");
+  searchParams = new URLSearchParams("view=updates&issue=issue-a");
   replace.mockClear();
   renderPage();
 
-  await waitFor(() => expect(replace).toHaveBeenLastCalledWith("/acme/inbox"));
+  await waitFor(() => expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates"));
   expect(replace).not.toHaveBeenCalledWith("/acme/issues/issue-a");
 });
 
@@ -201,7 +201,7 @@ it("does not reuse another workspace's recognition for an unknown shared link", 
 
   workspaceId = "workspace-2";
   rows = [];
-  searchParams = new URLSearchParams("issue=issue-a");
+  searchParams = new URLSearchParams("view=updates&issue=issue-a");
   replace.mockClear();
   renderPage();
 
@@ -282,7 +282,7 @@ it("keeps an unread-filtered selection open after reading it", async () => {
   fireEvent.click(await screen.findByText("inbox-a"));
   await waitFor(() => expect(listInbox).toHaveBeenCalledTimes(2));
   expect(screen.getByTestId("detail")).toHaveTextContent("issue-a");
-  expect(replace).not.toHaveBeenLastCalledWith("/acme/inbox");
+  expect(replace).not.toHaveBeenLastCalledWith("/acme/inbox?view=updates");
 });
 
 it.each(["click", "url"])("keeps the archived detail mounted through refetch and slow lookup after %s selection", async (selection) => {
@@ -408,7 +408,7 @@ it("keeps the archived list and its filter menu mounted while a new filter loads
 it("lets the open notification go once its issue is deleted, rather than keep it in place", async () => {
   useInboxFilterStore.setState({ filtersByWorkspace: {} });
   useInboxSelectionStore.setState({ heldRows: {}, leftRowKeyByWorkspace: {} });
-  searchParams = new URLSearchParams("issue=issue-a");
+  searchParams = new URLSearchParams("view=updates&issue=issue-a");
   let rows = [item({ read: true })];
   setApiInstance({ listInbox: async () => rows, getInboxUnreadSummary: async () => [] } as unknown as ApiClient);
   renderPage();
@@ -416,6 +416,6 @@ it("lets the open notification go once its issue is deleted, rather than keep it
   rows = [];
   await act(async () => { await onInboxIssueDeleted(qc, "workspace-1", "issue-a"); });
   await waitFor(() => expect(screen.queryByTestId("detail")).not.toBeInTheDocument());
-  expect(replace).toHaveBeenLastCalledWith("/acme/inbox");
+  expect(replace).toHaveBeenLastCalledWith("/acme/inbox?view=updates");
 });
 

@@ -79,7 +79,7 @@ const NOTIFICATION: InboxItem = {
   issue_priority: "none",
   read: false,
   archived: false,
-  // The live list opens on "Needs you": open requests.
+  // A mention of the guest: an open request, a row of its own on "Needs you".
   request_state: "open",
   created_at: "2026-11-10T08:00:00Z",
   details: null,
@@ -140,7 +140,7 @@ describe("GuestWorkPanel", () => {
   it("opens a notification on the Inbox page and keeps its row lit", async () => {
     renderPanel("/acme/inbox", [NOTIFICATION]);
     fireEvent.click(await within(inInbox()).findByRole("link", { name: INBOX_ROW_NAME }));
-    expect(screen.getByTestId("pathname")).toHaveTextContent(`/acme/inbox?issue=${ISSUE.id}`);
+    expect(screen.getByTestId("pathname")).toHaveTextContent(`/acme/inbox?issue=${NOTIFICATION.id}`);
     await waitFor(() =>
       expect(within(inInbox()).getByRole("link", { name: INBOX_ROW_NAME })).toHaveAttribute("aria-current", "page"),
     );
