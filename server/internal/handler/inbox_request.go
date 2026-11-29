@@ -9,11 +9,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
+
+// InboxCloseNotePayloadKey marks the comment:created event of a close note,
+// so the answer rule does not take the note for an answer.
+const InboxCloseNotePayloadKey = "inbox_close_note"
 
 // closedWithoutAnswerNote is the reply "Close without answer" leaves in a
 // mention's thread, so whoever asked knows no answer is coming.
@@ -76,7 +81,7 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 
 	workspaceID := uuidToString(item.WorkspaceID)
 	if note != nil {
-		payload := map[string]any{"comment": commentToResponse(*note, nil, nil)}
+		payload := map[string]any{"comment": commentToResponse(*note, nil, nil), InboxCloseNotePayloadKey: true}
 		if issue, err := h.Queries.GetIssue(r.Context(), note.IssueID); err == nil {
 			payload["issue_title"] = issue.Title
 			payload["issue_status"] = issue.Status
@@ -86,6 +91,51 @@ func (h *Handler) CloseInboxRequest(w http.ResponseWriter, r *http.Request) {
 		h.publish(protocol.EventCommentCreated, workspaceID, "member", userID, payload)
 	}
 	h.publish(protocol.EventInboxRequestChanged, workspaceID, "member", userID, map[string]any{
+		"recipient_id": userID,
+		"item_id":      uuidToString(item.ID),
+	})
+	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
+}
+
+// AnswerInboxRequest records the reply posted from an open mention request's
+// card as its answer. The card posts the reply as a normal comment first, so
+// the reply reaches the thread and its agents like any other; this ties it to
+// the request. A mention in the issue description is answered only this way.
+func (h *Handler) AnswerInboxRequest(w http.ResponseWriter, r *http.Request) {
+	prev, ok := h.loadInboxItemForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var req struct {
+		CommentID string `json:"comment_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	commentID, ok := parseUUIDOrBadRequest(w, req.CommentID, "comment_id")
+	if !ok {
+		return
+	}
+	userID := requestUserID(r)
+	comment, err := h.Queries.GetCommentInWorkspace(r.Context(), db.GetCommentInWorkspaceParams{ID: commentID, WorkspaceID: prev.WorkspaceID})
+	if err != nil || comment.IssueID != prev.IssueID || comment.AuthorType != "member" || uuidToString(comment.AuthorID) != userID {
+		writeError(w, http.StatusBadRequest, "comment_id must be your comment on the request's issue")
+		return
+	}
+	item, err := h.Queries.AnswerInboxRequest(r.Context(), db.AnswerInboxRequestParams{
+		ID: prev.ID, WorkspaceID: prev.WorkspaceID, RecipientID: parseUUID(userID), Answer: inbox.AnswerText(comment.Content),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Already answered by the same reply through its thread, or closed.
+		writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(prev), prev.IssueID))
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer request")
+		return
+	}
+	h.publish(protocol.EventInboxRequestChanged, uuidToString(item.WorkspaceID), "member", userID, map[string]any{
 		"recipient_id": userID,
 		"item_id":      uuidToString(item.ID),
 	})

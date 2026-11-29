@@ -509,3 +509,16 @@ export function useCloseInboxRequest() {
     onSettled: () => refreshInboxAfterWrite(qc, wsId),
   });
 }
+
+/**
+ * Ties a reply posted from an open mention request's card to that request.
+ * A mention in the issue description is answered only this way.
+ */
+export function useAnswerInboxRequest() {
+  const qc = useQueryClient();
+  const wsId = useWorkspaceId();
+  return useMutation({
+    mutationFn: ({ id, commentId }: { id: string; commentId: string }) => api.answerInboxRequest(id, commentId),
+    onSettled: () => refreshInboxAfterWrite(qc, wsId),
+  });
+}

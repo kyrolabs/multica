@@ -200,3 +200,46 @@ func publishIssueUpdate(bus *events.Bus, issueID, status, assigneeID string, fla
 		Payload: payload,
 	})
 }
+
+// The note "Close without answer" leaves answers no other request in its
+// thread, and a plain comment never answers a mention made in the description.
+func TestInboxRequest_CloseNoteAndPlainCommentAnswerNothing(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-closenote@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+
+	question := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" first?")
+	insertRequestComment(t, bus, issueID, "member", testUserID, question, mentionOf(stephane)+" and second?")
+	if _, err := testPool.Exec(context.Background(), `
+		INSERT INTO inbox_item (workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, details, request_state)
+		VALUES ($1, 'member', $2, 'mentioned', 'info', $3, 'description', '{"mention_via":"member"}', 'open')`,
+		testWorkspaceID, stephane, issueID); err != nil {
+		t.Fatal(err)
+	}
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 3 {
+		t.Fatalf("open requests = %d, want 3", open)
+	}
+
+	var noteID string
+	if err := testPool.QueryRow(context.Background(), `
+		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id)
+		VALUES ($1, $2, 'member', $3, 'Closed without an answer.', 'comment', $4) RETURNING id`,
+		issueID, testWorkspaceID, stephane, question).Scan(&noteID); err != nil {
+		t.Fatal(err)
+	}
+	bus.Publish(events.Event{
+		Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: stephane,
+		Payload: map[string]any{
+			"comment":                        handler.CommentResponse{ID: noteID, IssueID: issueID, AuthorType: "member", AuthorID: stephane, Content: "Closed without an answer.", ParentID: &question},
+			handler.InboxCloseNotePayloadKey: true,
+		},
+	})
+	insertRequestComment(t, bus, issueID, "member", stephane, "", "a plain comment on the issue")
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 3 || answered != 0 {
+		t.Fatalf("open=%d answered=%d, want all 3 still open", open, answered)
+	}
+}

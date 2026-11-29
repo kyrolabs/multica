@@ -96,6 +96,11 @@ func CloseAppRequest(ctx context.Context, queries *db.Queries, pub Publisher, wo
 	return nil
 }
 
+// AnswerText is the part of a reply kept as a request's answer.
+func AnswerText(content string) string {
+	return answerText(content)
+}
+
 func answerText(content string) string {
 	text := strings.Join(strings.Fields(content), " ")
 	if utf8.RuneCountInString(text) <= AnswerLimit {

@@ -261,6 +261,7 @@
     "title": "等待你的回答",
     "assigned": "已分配给你",
     "reply_placeholder": "在讨论串中回复",
+    "reply_issue_placeholder": "在任务中回复",
     "send": "发送",
     "close": "不回答直接关闭",
     "closed": "已关闭，未回答",

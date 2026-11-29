@@ -271,6 +271,7 @@
     "title": "Attend votre réponse",
     "assigned": "Assigné à vous",
     "reply_placeholder": "Répondre dans le fil",
+    "reply_issue_placeholder": "Répondre sur la tâche",
     "send": "Envoyer",
     "close": "Clore sans réponse",
     "closed": "Clos sans réponse",

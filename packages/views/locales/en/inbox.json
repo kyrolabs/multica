@@ -271,6 +271,7 @@
     "title": "Needs your answer",
     "assigned": "Assigned to you",
     "reply_placeholder": "Reply in the thread",
+    "reply_issue_placeholder": "Reply on the issue",
     "send": "Send",
     "close": "Close without answer",
     "closed": "Closed without an answer",

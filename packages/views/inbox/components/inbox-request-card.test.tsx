@@ -20,6 +20,7 @@ vi.mock("../../common/actor-avatar", () => ({ ActorAvatar: () => null }));
 const api = {
   createComment: vi.fn(async () => ({ id: "reply-1", author_type: "member", author_id: "me", content: "Approve", created_at: "", updated_at: "" })),
   closeInboxRequest: vi.fn(async (id: string) => ({ id })),
+  answerInboxRequest: vi.fn(async (id: string) => ({ id })),
   listInbox: vi.fn(async () => []),
   getInboxUnreadSummary: vi.fn(async () => []),
 };
@@ -75,6 +76,16 @@ describe("InboxRequestCards", () => {
     await waitFor(() => expect(api.createComment).toHaveBeenCalled());
     const [issueId, content, , parentId] = api.createComment.mock.calls[0] as unknown as [string, string, unknown, string];
     expect([issueId, content, parentId]).toEqual(["issue-1", "Approve", "question-1"]);
+    await waitFor(() => expect(api.answerInboxRequest).toHaveBeenCalledWith("req-1", "reply-1"));
+  });
+
+  it("replies to a mention in the description on the issue, and ties the reply to the request", async () => {
+    renderCards([item({ details: { mention_via: "member" } })]);
+    fireEvent.change(screen.getByLabelText("Reply on the issue"), { target: { value: "Yes" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(api.answerInboxRequest).toHaveBeenCalledWith("req-1", "reply-1"));
+    const [, , , parentId] = api.createComment.mock.calls[0] as unknown as [string, string, unknown, string | undefined];
+    expect(parentId).toBeUndefined();
   });
 
   it("closes the request without an answer", async () => {

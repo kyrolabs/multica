@@ -3716,6 +3716,11 @@ export class ApiClient {
     return { count: parsed.count, kept: parsed.kept ?? null };
   }
 
+  /** Records the viewer's reply, posted from an open mention request's card, as its answer. */
+  async answerInboxRequest(id: string, commentId: string): Promise<InboxItem> {
+    return this.fetch(`/api/inbox/${id}/answer`, { method: "POST", body: JSON.stringify({ comment_id: commentId }) });
+  }
+
   /** "Close without answer" on one of the viewer's open requests. */
   async closeInboxRequest(id: string): Promise<InboxItem> {
     return this.fetch(`/api/inbox/${id}/close-request`, { method: "POST" });

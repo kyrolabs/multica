@@ -271,6 +271,7 @@
     "title": "Espera tu respuesta",
     "assigned": "Asignado a ti",
     "reply_placeholder": "Responder en el hilo",
+    "reply_issue_placeholder": "Responder en la tarea",
     "send": "Enviar",
     "close": "Cerrar sin responder",
     "closed": "Cerrado sin respuesta",

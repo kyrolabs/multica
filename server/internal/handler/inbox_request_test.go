@@ -6,9 +6,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 type requestFixture struct {
@@ -258,5 +260,59 @@ func TestDeleteKeepsRequests(t *testing.T) {
 	del(open).Want(http.StatusConflict)
 	if !exists(open) {
 		t.Fatal("the open request was deleted")
+	}
+}
+
+// A mention in the description is answered by the reply posted from its card,
+// which must be the caller's own comment on the issue.
+func TestAnswerInboxRequestFromItsCard(t *testing.T) {
+	f := newRequestFixture(t)
+	id := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+	reply := dbfx.Insert(t, "comment", testutil.Cols{
+		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
+		"author_id": testUserID, "content": "Ship it", "type": "comment",
+	})
+	other := dbfx.Insert(t, "comment", testutil.Cols{
+		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "agent",
+		"author_id": uuid.NewString(), "content": "not yours", "type": "comment",
+	})
+	answer := func(commentID string) *testutil.Response {
+		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/inbox/"+id+"/answer", map[string]any{"comment_id": commentID}),
+			"X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID)
+		return testutil.Call(t, inboxWorkspaceHandler(testHandler.AnswerInboxRequest), withURLParam(req, "id", id))
+	}
+	answer(other).Want(http.StatusBadRequest)
+	if got := requestState(t, id); got != "open" {
+		t.Fatalf("state = %q after someone else's comment, want open", got)
+	}
+	answer(reply).Want(http.StatusOK)
+	var state, text string
+	if err := testPool.QueryRow(context.Background(), `SELECT request_state, request_answer FROM inbox_item WHERE id = $1`, id).Scan(&state, &text); err != nil {
+		t.Fatal(err)
+	}
+	if state != "answered" || text != "Ship it" {
+		t.Fatalf("state=%q answer=%q", state, text)
+	}
+}
+
+// The close note is published marked, so the answer rule skips it.
+func TestCloseInboxRequestMarksItsNote(t *testing.T) {
+	f := newRequestFixture(t)
+	question := dbfx.Insert(t, "comment", testutil.Cols{
+		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
+		"author_id": testUserID, "content": "approve?", "type": "comment",
+	})
+	id := f.row(t, "mentioned", "open", false, `{"mention_via":"member","comment_id":"`+question+`"}`)
+	var marked []bool
+	testHandler.Bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) {
+		p, _ := e.Payload.(map[string]any)
+		if c, ok := p["comment"].(CommentResponse); ok && c.IssueID == f.issueID {
+			note, _ := p[InboxCloseNotePayloadKey].(bool)
+			marked = append(marked, note)
+		}
+	})
+	f.closeRequest(t, id).Want(http.StatusOK)
+	if len(marked) != 1 || !marked[0] {
+		t.Fatalf("close note events = %v, want one marked event", marked)
 	}
 }

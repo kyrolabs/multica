@@ -261,6 +261,7 @@
     "title": "回答が必要です",
     "assigned": "あなたに割り当てられました",
     "reply_placeholder": "スレッドに返信",
+    "reply_issue_placeholder": "タスクに返信",
     "send": "送信",
     "close": "回答せずに閉じる",
     "closed": "回答せずに閉じました",

@@ -7,7 +7,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
 import { inboxListOptions } from "@multica/core/inbox/queries";
 import { isOpenRequest } from "@multica/core/inbox/requests";
-import { useCloseInboxRequest } from "@multica/core/inbox/mutations";
+import { useAnswerInboxRequest, useCloseInboxRequest } from "@multica/core/inbox/mutations";
 import { useCreateComment } from "@multica/core/issues/mutations";
 import type { InboxItem } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -51,20 +51,31 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   const createComment = useCreateComment(issueId);
   const closeRequest = useCloseInboxRequest();
   const { snooze } = useInboxSnooze();
-  const threadId = item.type === "mentioned" ? item.details?.comment_id : undefined;
+  const answerRequest = useAnswerInboxRequest();
+  const isMention = item.type === "mentioned";
+  // A mention in a comment is answered in its thread; one in the issue
+  // description has none, so its reply is a comment on the issue.
+  const threadId = isMention ? (item.details?.comment_id ?? undefined) : undefined;
   const asker =
     item.actor_type && item.actor_type !== "system" && item.actor_id ? getActorName(item.actor_type, item.actor_id) : null;
   const question = requestQuestion(item) || t(($) => $.request.assigned);
-  const busy = createComment.isPending || closeRequest.isPending;
+  const replyLabel = threadId ? t(($) => $.request.reply_placeholder) : t(($) => $.request.reply_issue_placeholder);
+  const busy = createComment.isPending || closeRequest.isPending || answerRequest.isPending;
 
   const send = () => {
     const content = reply.trim();
     if (!content || busy) return;
-    // The reply in the thread is the answer: the server closes the request.
-    createComment.mutateAsync({ content, parentId: threadId }).then(
-      () => setReply(""),
-      (err: unknown) => toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.reply_failed)),
-    );
+    // A normal comment, so the reply reaches the thread and its agents like
+    // any other; then it is tied to this request as its answer.
+    createComment
+      .mutateAsync({ content, parentId: threadId })
+      .then((comment) => {
+        setReply("");
+        return answerRequest.mutateAsync({ id: item.id, commentId: comment.id });
+      })
+      .catch((err: unknown) =>
+        toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.reply_failed)),
+      );
   };
   const close = () =>
     closeRequest.mutateAsync(item.id).then(
@@ -88,7 +99,7 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
         </span>
       </div>
       <p className="mt-2 whitespace-pre-line text-body text-foreground">{question}</p>
-      {threadId && (
+      {isMention && (
         <Textarea
           value={reply}
           onChange={(event) => setReply(event.target.value)}
@@ -98,8 +109,8 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
               send();
             }
           }}
-          placeholder={t(($) => $.request.reply_placeholder)}
-          aria-label={t(($) => $.request.reply_placeholder)}
+          placeholder={replyLabel}
+          aria-label={replyLabel}
           disabled={busy}
           className="mt-3 min-h-12 bg-background"
         />
@@ -118,7 +129,7 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
         <Button type="button" variant="outline" size="sm" disabled={busy} aria-busy={closeRequest.isPending} onClick={close}>
           {t(($) => $.request.close)}
         </Button>
-        {threadId && (
+        {isMention && (
           <Button
             type="button"
             size="sm"

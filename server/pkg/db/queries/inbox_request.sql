@@ -7,7 +7,7 @@
 -- name: AnswerInboxRequests :many
 -- A comment by the recipient answers their open mention requests on the issue
 -- that sit in the same thread. A mention in the issue description has no
--- thread, so any comment by the recipient on the issue answers it.
+-- thread: only AnswerInboxRequest, the reply from its card, answers it.
 UPDATE inbox_item i SET request_state = 'answered',
        request_answer = sqlc.arg('answer')::text,
        request_closed_at = now()
@@ -16,10 +16,20 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.issue_id = sqlc.arg('issue_id')
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
-  AND (NULLIF(i.details->>'comment_id', '') IS NULL
-       OR comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
-          = comment_thread_root_id(sqlc.arg('comment_id')::uuid))
+  AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+  AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
+      = comment_thread_root_id(sqlc.arg('comment_id')::uuid)
 RETURNING i.id, i.recipient_id;
+
+-- name: AnswerInboxRequest :one
+-- The reply posted from one open mention request's card answers that request.
+UPDATE inbox_item SET request_state = 'answered',
+       request_answer = sqlc.arg('answer')::text,
+       request_closed_at = now()
+WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
+  AND recipient_type = 'member' AND recipient_id = sqlc.arg('recipient_id')
+  AND type = 'mentioned' AND request_state = 'open'
+RETURNING *;
 
 -- name: CloseInboxThreadRequests :many
 -- A resolved thread closes every open mention request raised in it.

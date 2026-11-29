@@ -24,6 +24,10 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 		if !ok || c.AuthorType != "member" {
 			return
 		}
+		// The note "Close without answer" leaves answers nothing.
+		if note, _ := payload[handler.InboxCloseNotePayloadKey].(bool); note {
+			return
+		}
 		if err := inbox.Answer(context.Background(), queries, bus,
 			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.AuthorID), parseUUID(c.ID), c.Content); err != nil {
 			slog.Error("inbox: answer requests failed", "comment_id", c.ID, "error", err)

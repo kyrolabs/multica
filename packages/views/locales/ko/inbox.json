@@ -261,6 +261,7 @@
     "title": "내 답변이 필요합니다",
     "assigned": "나에게 배정됨",
     "reply_placeholder": "스레드에 답장",
+    "reply_issue_placeholder": "태스크에 답장",
     "send": "보내기",
     "close": "답변 없이 닫기",
     "closed": "답변 없이 닫았습니다",

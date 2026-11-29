@@ -11,6 +11,59 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const answerInboxRequest = `-- name: AnswerInboxRequest :one
+UPDATE inbox_item SET request_state = 'answered',
+       request_answer = $1::text,
+       request_closed_at = now()
+WHERE id = $2 AND workspace_id = $3
+  AND recipient_type = 'member' AND recipient_id = $4
+  AND type = 'mentioned' AND request_state = 'open'
+RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
+`
+
+type AnswerInboxRequestParams struct {
+	Answer      string      `json:"answer"`
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+}
+
+// The reply posted from one open mention request's card answers that request.
+func (q *Queries) AnswerInboxRequest(ctx context.Context, arg AnswerInboxRequestParams) (InboxItem, error) {
+	row := q.db.QueryRow(ctx, answerInboxRequest,
+		arg.Answer,
+		arg.ID,
+		arg.WorkspaceID,
+		arg.RecipientID,
+	)
+	var i InboxItem
+	err := row.Scan(
+		&i.ID,
+		&i.WorkspaceID,
+		&i.RecipientType,
+		&i.RecipientID,
+		&i.Type,
+		&i.Severity,
+		&i.IssueID,
+		&i.Title,
+		&i.Body,
+		&i.Read,
+		&i.Archived,
+		&i.CreatedAt,
+		&i.ActorType,
+		&i.ActorID,
+		&i.Details,
+		&i.Section,
+		&i.SnoozedUntil,
+		&i.SnoozedAt,
+		&i.ReturnedAt,
+		&i.RequestState,
+		&i.RequestAnswer,
+		&i.RequestClosedAt,
+	)
+	return i, err
+}
+
 const answerInboxRequests = `-- name: AnswerInboxRequests :many
 
 UPDATE inbox_item i SET request_state = 'answered',
@@ -21,9 +74,9 @@ WHERE i.workspace_id = $2
   AND i.issue_id = $4
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
-  AND (NULLIF(i.details->>'comment_id', '') IS NULL
-       OR comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
-          = comment_thread_root_id($5::uuid))
+  AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
+  AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
+      = comment_thread_root_id($5::uuid)
 RETURNING i.id, i.recipient_id
 `
 
@@ -47,7 +100,7 @@ type AnswerInboxRequestsRow struct {
 // index idx_inbox_active_by_issue.
 // A comment by the recipient answers their open mention requests on the issue
 // that sit in the same thread. A mention in the issue description has no
-// thread, so any comment by the recipient on the issue answers it.
+// thread: only AnswerInboxRequest, the reply from its card, answers it.
 func (q *Queries) AnswerInboxRequests(ctx context.Context, arg AnswerInboxRequestsParams) ([]AnswerInboxRequestsRow, error) {
 	rows, err := q.db.Query(ctx, answerInboxRequests,
 		arg.Answer,
