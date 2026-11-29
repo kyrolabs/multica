@@ -79,7 +79,7 @@ func TestAskIssueDecisionPostsTheQuestionAndRecordsIt(t *testing.T) {
 	if err := testPool.QueryRow(context.Background(), `SELECT content, author_id FROM comment WHERE id = $1`, d.CommentID).Scan(&content, &author); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"mention://member/" + testUserID, "Ship the text?", "1. Ship it _(my pick)_", "2. Rewrite"} {
+	for _, want := range []string{"mention://member/" + testUserID, "Ship the text?", "Decision: Ship the text?", "1. Ship it (my pick)", "2. Rewrite"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("comment %q lacks %q", content, want)
 		}
@@ -192,7 +192,7 @@ func TestAnswerIssueDecisionByOption(t *testing.T) {
 	}
 	var replies int
 	if err := testPool.QueryRow(context.Background(),
-		`SELECT count(*) FROM comment WHERE parent_id = $1 AND author_id = $2 AND content = '**Rewrite**'`, d.CommentID, testUserID).Scan(&replies); err != nil {
+		`SELECT count(*) FROM comment WHERE parent_id = $1 AND author_id = $2 AND content = 'Rewrite'`, d.CommentID, testUserID).Scan(&replies); err != nil {
 		t.Fatal(err)
 	}
 	if replies != 1 {

@@ -160,16 +160,17 @@ type AskIssueDecisionRequest struct {
 func singleLine(s string) bool { return !strings.ContainsAny(s, "\r\n") }
 
 // decisionComment is the comment that asks the decision: it mentions the
-// recipient, so their inbox gets the request, and lists the options.
+// recipient, so their inbox gets the request, and lists the options. Plain
+// text, so the inbox row's one-line preview reads as written.
 func decisionComment(recipientID, recipientName, question string, options []string, pick *int) string {
 	var b strings.Builder
-	b.WriteString("[@" + recipientName + "](mention://member/" + recipientID + ") **Decision:** " + question)
+	b.WriteString("[@" + recipientName + "](mention://member/" + recipientID + ") Decision: " + question)
 	if len(options) > 0 {
 		b.WriteString("\n")
 		for i, o := range options {
 			b.WriteString("\n" + strconv.Itoa(i+1) + ". " + o)
 			if pick != nil && *pick == i+1 {
-				b.WriteString(" _(my pick)_")
+				b.WriteString(" (my pick)")
 			}
 		}
 	}
@@ -360,7 +361,8 @@ func (h *Handler) AnswerIssueDecision(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		option = pgtype.Int2{Int16: int16(*req.Option), Valid: true}
-		content = "**" + d.Options[*req.Option-1] + "**"
+		// Plain text: it is also the "Answered: …" line of the inbox row.
+		content = d.Options[*req.Option-1]
 		if text != "" {
 			content += "\n\n" + text
 		}

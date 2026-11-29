@@ -47,7 +47,7 @@ func TestIssueDecision_ReplyInThreadAnswersAndAgentCommentDoesNotReopen(t *testi
 	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
 	agentID := uuid.NewString()
 
-	question := insertRequestComment(t, bus, issueID, "agent", agentID, "", mentionOf(stephane)+" **Decision:** Which one?\n\n1. A\n2. B")
+	question := insertRequestComment(t, bus, issueID, "agent", agentID, "", mentionOf(stephane)+" Decision: Which one?\n\n1. A\n2. B")
 	decision := insertDecision(t, issueID, question, "agent", agentID, stephane)
 	if open, _, _, _ := requestRows(t, issueID, stephane); open != 1 {
 		t.Fatalf("open requests after the ask = %d, want 1", open)
@@ -78,7 +78,7 @@ func TestIssueDecision_ResolvedThreadDeclines(t *testing.T) {
 	issueID := createTestIssue(t, testWorkspaceID, testUserID)
 	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
 
-	question := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" **Decision:** Which one?")
+	question := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" Decision: Which one?")
 	decision := insertDecision(t, issueID, question, "member", testUserID, stephane)
 	bus.Publish(events.Event{
 		Type: protocol.EventCommentResolved, WorkspaceID: testWorkspaceID,
