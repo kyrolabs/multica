@@ -1071,6 +1071,20 @@ describe("ApiClient Inbox response schemas", () => {
     await expect(new ApiClient("https://api.example.test").listInbox()).resolves.toEqual([]);
   });
 
+  it("drops malformed decisions and reads none from a server without decisions", async () => {
+    const decision = {
+      id: "d1", issue_id: "issue-1", comment_id: "c1", recipient_id: "member-1", question: "Ship?",
+      options: ["Yes", "No"], pick: 1, state: "open",
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ decisions: [decision, { id: 7 }, { ...decision, id: "d2", state: "later" }] })));
+    const decisions = await new ApiClient("https://api.example.test").listIssueDecisions("issue-1");
+    expect(decisions.map((d) => [d.id, d.state, d.answer_option])).toEqual([["d1", "open", null], ["d2", "declined", null]]);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "not found" }, { status: 404 })));
+    await expect(new ApiClient("https://api.example.test").listIssueDecisions("issue-1")).resolves.toEqual([]);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json("nonsense")));
+    await expect(new ApiClient("https://api.example.test").listIssueDecisions("issue-1")).resolves.toEqual([]);
+  });
+
   it("takes requests from the live list when an older server has no requests endpoint", async () => {
     vi.stubGlobal("fetch", inboxServer([legacyRow], [404]));
     await expect(new ApiClient("https://api.example.test").listInbox()).resolves.toHaveLength(1);

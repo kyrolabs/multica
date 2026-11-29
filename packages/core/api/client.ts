@@ -34,7 +34,7 @@ import type { IssueWakeup, IssueWakeupInput, IssueWakeupSummaryRow, PausedWakeup
 import type { WorkspaceWakeupPage, WorkspaceWakeupFilters } from "../types/issue-wakeup";
 import { WorkspaceWakeupPageSchema, IssueWakeupSchema, IssueWakeupSummaryRowSchema, PausedWakeupSchema, SystemWakeupSchema, WakeupRunSchema, WorkspaceSystemWakeupSchema } from "./schemas";
 import { archivedInboxQuery, type ArchivedInboxFilters } from "../inbox/filters";
-import type { ArchivedInboxPage, ArchivedInboxFacets, InboxBulkArchiveResult } from "../types/inbox";
+import type { ArchivedInboxPage, ArchivedInboxFacets, InboxBulkArchiveResult, IssueDecision } from "../types/inbox";
 import { parseQoderConnection, parseQoderCatalog, type QoderInput } from "../runtimes/qoder-schema";
 import { configStore } from "../config";
 import type {
@@ -554,6 +554,8 @@ import {
   SnoozedInboxListSchema,
   InboxBulkArchiveSchema,
   InboxRequestsPageSchema,
+  IssueDecisionListSchema,
+  IssueDecisionSchema,
   ArchivedInboxPageSchema,
   ArchivedInboxFacetsSchema,
   EMPTY_INBOX_ITEMS,
@@ -3758,6 +3760,35 @@ export class ApiClient {
   /** "Close without answer" on one of the viewer's open requests. */
   async closeInboxRequest(id: string): Promise<InboxItem> {
     return this.fetch(`/api/inbox/${id}/close-request`, { method: "POST" });
+  }
+
+  // Structured decisions. A server without them (404) has none.
+  async listIssueDecisions(issueId: string, signal?: AbortSignal): Promise<IssueDecision[]> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch(`/api/issues/${issueId}/decisions`, { signal });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return [];
+      throw err;
+    }
+    return parseWithFallback(raw, IssueDecisionListSchema, { decisions: [] }, {
+      endpoint: "GET /api/issues/:id/decisions",
+    }).decisions;
+  }
+
+  /** Answer by option (1-based) or in free text; posts the reply in the decision's thread. */
+  async answerIssueDecision(
+    issueId: string,
+    decisionId: string,
+    answer: { option?: number; text?: string },
+  ): Promise<IssueDecision | null> {
+    const raw = await this.fetch(`/api/issues/${issueId}/decisions/${decisionId}/answer`, {
+      method: "POST",
+      body: JSON.stringify(answer),
+    });
+    return parseWithFallback<IssueDecision | null>(raw, IssueDecisionSchema, null, {
+      endpoint: "POST /api/issues/:id/decisions/:decisionId/answer",
+    });
   }
 
   async archiveAllInbox(): Promise<InboxBulkArchiveResult> {

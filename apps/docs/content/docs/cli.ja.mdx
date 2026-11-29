@@ -502,6 +502,7 @@ CSV 形式からの移行: 2 つのファイルを添付する場合は `--attac
 | | `comment list/add/update/delete/resolve/unresolve` | コメントを管理 | `add`: `--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`: `--expected-revision`（必須）、`--content` / `--content-stdin` / `--content-file`；`list`: `--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full` |
 | | `timeline <id>` | アクティビティ記録とコメントを時系列で表示 | `--action`（繰り返し可）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | タスクのウェイクアップを管理。詳しくは[タスクのウェイクアップ](/issue-wakeups) | `create` / `update`: `--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 条件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`: `--note` |
+| | `decision ask/list/withdraw` | メンバーに構造化された質問を 1 つ送り、インボックスでの回答を待ちます。[インボックス](/inbox) を参照 | `ask <issue>`: `--to`、`--question`、`--option`（最大 2）、`--pick`、`--parent`。`list <issue>`: `--state`（既定は `open`、`all`）。`withdraw <issue> <decision-id>` |
 | | `subscriber list/add/remove <issue-id>` | 購読者を管理 | `--user`、`--user-id`（省略時は現在のユーザー） |
 | | `label list/add/remove <issue-id>` | タスクのラベルを管理 | |
 | | `metadata list/get/set/delete <issue-id>` | タスクレベルのキー・バリューメタデータを管理 | |

@@ -5,9 +5,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
 import { Textarea } from "@multica/ui/components/ui/textarea";
-import { inboxKeys, inboxListOptions } from "@multica/core/inbox/queries";
+import { inboxKeys, inboxListOptions, issueDecisionsOptions } from "@multica/core/inbox/queries";
 import { isOpenRequest } from "@multica/core/inbox/requests";
-import { useCloseInboxRequest } from "@multica/core/inbox/mutations";
+import { useAnswerIssueDecision, useCloseInboxRequest } from "@multica/core/inbox/mutations";
 import { useCreateComment } from "@multica/core/issues/mutations";
 import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import type { InboxItem } from "@multica/core/types";
@@ -25,7 +25,9 @@ import { useInboxSnooze } from "./use-inbox-snooze";
  * mention's reply box posts in its thread (on the issue, for a mention in the
  * description) and is recorded as this request's answer; "Close without
  * answer" closes it and leaves a note there. Renders nothing once the request
- * is no longer open.
+ * is no longer open. A structured decision asked by that comment shows its
+ * options as buttons, the asker's pick marked; choosing one posts it as the
+ * reply.
  */
 export function InboxRequestCards({ wsId, item }: { wsId: string; item: InboxItem }) {
   const { data = NO_ITEMS } = useQuery(inboxListOptions(wsId));
@@ -58,9 +60,13 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   const threadId = isMention ? (item.details?.comment_id ?? undefined) : undefined;
   const asker =
     item.actor_type && item.actor_type !== "system" && item.actor_id ? getActorName(item.actor_type, item.actor_id) : null;
-  const question = useRequestQuestion(item, issueId) || t(($) => $.request.assigned);
+  const { data: decisions } = useQuery({ ...issueDecisionsOptions(item.workspace_id, issueId), enabled: !!threadId });
+  const decision = threadId ? decisions?.find((d) => d.comment_id === threadId && d.state === "open") : undefined;
+  const answerDecision = useAnswerIssueDecision();
+  const requestQuestion = useRequestQuestion(item, issueId) || t(($) => $.request.assigned);
+  const question = decision?.question ?? requestQuestion;
   const replyLabel = threadId ? t(($) => $.request.reply_placeholder) : t(($) => $.request.reply_issue_placeholder);
-  const busy = createComment.isPending || closeRequest.isPending;
+  const busy = createComment.isPending || closeRequest.isPending || answerDecision.isPending;
 
   // One key per draft, so retrying a send that may have reached the server
   // returns the comment already written instead of posting it twice.
@@ -80,6 +86,14 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
       })
       .catch((err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.reply_failed)),
+      );
+  };
+  const choose = (option: number) => {
+    if (!decision || busy) return;
+    answerDecision
+      .mutateAsync({ issueId, decisionId: decision.id, option })
+      .catch((err: unknown) =>
+        toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.answer_failed)),
       );
   };
   const close = () =>
@@ -105,6 +119,28 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
       </div>
       {/* A long question scrolls inside the card rather than pushing the issue away. */}
       <p className="mt-2 max-h-60 overflow-y-auto whitespace-pre-line text-body text-foreground">{question}</p>
+      {decision && decision.options.length > 0 && (
+        <div role="group" aria-label={t(($) => $.request.options)} className="mt-3 flex flex-wrap gap-2">
+          {decision.options.map((option, index) => {
+            const picked = decision.pick === index + 1;
+            return (
+              <Button
+                key={index}
+                type="button"
+                size="sm"
+                variant={picked ? "default" : "outline"}
+                disabled={busy}
+                aria-busy={answerDecision.isPending && answerDecision.variables?.option === index + 1}
+                onClick={() => choose(index + 1)}
+                className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+              >
+                {option}
+                {picked && <span className="text-caption opacity-80"> · {t(($) => $.request.pick)}</span>}
+              </Button>
+            );
+          })}
+        </div>
+      )}
       {isMention && (
         <Textarea
           value={reply}

@@ -7,7 +7,7 @@ import { I18nProvider } from "@multica/core/i18n/react";
 import { inboxListOptions } from "@multica/core/inbox/queries";
 import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
-import type { InboxItem, Issue, TimelineEntry } from "@multica/core/types";
+import type { InboxItem, Issue, IssueDecision, TimelineEntry } from "@multica/core/types";
 
 const DESCRIPTION = "Background on the launch.\n\n[@me](mention://member/me) can you pick the launch date?";
 import { getTestResources } from "../../test/i18n";
@@ -25,6 +25,9 @@ const api = {
   closeInboxRequest: vi.fn(async (id: string) => ({ id })),
   listInbox: vi.fn(async () => []),
   getInboxUnreadSummary: vi.fn(async () => []),
+  listIssueDecisions: vi.fn(async (): Promise<IssueDecision[]> => []),
+  answerIssueDecision: vi.fn(async () => null),
+  listTimeline: vi.fn(async () => []),
 };
 
 function item(overrides: Partial<InboxItem>): InboxItem {
@@ -128,6 +131,22 @@ describe("InboxRequestCards", () => {
     const call = api.createComment.mock.calls[0] as unknown as unknown[];
     expect(call[3]).toBeUndefined();
     expect((call[7] as { inboxRequestId: string }).inboxRequestId).toBe("req-1");
+  });
+
+  it("shows a decision's options with the pick marked, and answers by option", async () => {
+    api.listIssueDecisions.mockResolvedValueOnce([
+      {
+        id: "dec-1", issue_id: "issue-1", comment_id: "question-1", asker_type: "agent", asker_id: "agent-1",
+        recipient_id: "me", question: "Send campaign 1 today?", options: ["Send today", "Wait for Monday"], pick: 1,
+        state: "open", answer_option: null, answer: null, created_at: "", closed_at: null,
+      },
+    ]);
+    renderCards([item({})]);
+    const group = await screen.findByRole("group", { name: "Options" });
+    expect(screen.getByText("Send campaign 1 today?")).toBeInTheDocument();
+    expect(group).toHaveTextContent("Send today · suggested");
+    fireEvent.click(screen.getByRole("button", { name: "Wait for Monday" }));
+    await waitFor(() => expect(api.answerIssueDecision).toHaveBeenCalledWith("issue-1", "dec-1", { option: 2 }));
   });
 
   it("closes the request without an answer", async () => {

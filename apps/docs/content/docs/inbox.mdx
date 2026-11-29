@@ -24,6 +24,8 @@ Open a request to see a **Needs your answer** card above the issue, with the que
 
 A mention closes when you reply in its thread (a mention in the issue description has no thread: it closes only when you reply from its card), when the thread is resolved, or with **Close without answer**. An assignment closes when the issue moves to a `done` or `closed` status or someone else takes it. An app request closes once it is approved, rejected, withdrawn or expires. An answered request moves to **Updates** with **Answered:** and the start of your reply; later comments, such as an agent's thanks, don't bring it back. It stays there as a row of its own until you archive that row: archiving the issue's other updates, or **Archive issues you handle**, leaves it. Two questions on one issue are two rows; a comment with two questions is still one request.
 
+An agent can ask you a structured decision with `multica issue decision ask`: one question, up to two options and its own pick. It arrives as a mention, so it follows the rules above. Its card shows the options as buttons, the agent's pick marked **suggested**; select one to post it as your reply in the thread, which answers the decision and wakes the agent. You can also reply in your own words, or **Close without answer**, which declines it. If the agent withdraws the question, the request closes.
+
 ## What lands in the inbox
 
 Common notifications include:

@@ -493,6 +493,7 @@ CLI 配置檔案包含可代表你訪問 Multica 的令牌。不要提交到倉�
 | | `comment list/add/update/delete/resolve/unresolve` | 管理評論 | `add`：`--content` / `--content-stdin` / `--content-file`、`--parent`、`--attachment`；`update`：`--expected-revision`（必填）、`--content` / `--content-stdin` / `--content-file`；`list`：`--since`、`--thread`、`--tail`、`--recent`、`--roots-only`、`--summary`、`--compact`、`--full` |
 | | `timeline <id>` | 按時間列出活動記錄和評論 | `--action`（可重複）、`--activity-only`、`--since`、`--tail` |
 | | `wakeup events/list/get/create/update/disable/trigger/delete/checkin/runs` | 管理任務喚醒，詳見[任務喚醒](/issue-wakeups) | `create` / `update`：`--agent-id`、`--kind`（`event`、`at`、`every`、`cron`）、`--event`、`--at` / `--after`、`--every`、`--cron`、`--timezone`、`--until-*` 條件、`--expires-in` / `--expires-at`、`--instruction` / `--instruction-file`；`checkin`：`--note` |
+| | `decision ask/list/withdraw` | 向成員提出一個結構化問題，並在收件匣中等待回答；參見[收件匣](/inbox) | `ask <issue>`：`--to`、`--question`、`--option`（最多 2 個）、`--pick`、`--parent`；`list <issue>`：`--state`（預設 `open`；`all`）；`withdraw <issue> <decision-id>` |
 | | `subscriber list/add/remove <issue-id>` | 管理訂閱者 | `--user`、`--user-id`（預設為當前使用者） |
 | | `label list/add/remove <issue-id>` | 管理任務上的標籤 | |
 | | `metadata list/get/set/delete <issue-id>` | 管理任務級鍵值後設資料 | |
