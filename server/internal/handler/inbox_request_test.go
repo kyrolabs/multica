@@ -395,6 +395,12 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 		return dbfx.Insert(t, "comment", cols)
 	}
 	mention := func(commentID string) string { return `{"mention_via":"member","comment_id":"` + commentID + `"}` }
+	// Assigned, reassigned away, then assigned back: two assignment rows, of
+	// which only the later one is the current assignment.
+	supersededAssignment := legacy(f.issueID, "issue_assigned", `{}`, true)
+	dbfx.Exec(t, `UPDATE inbox_item SET created_at = now() - interval '3 hours' WHERE id = $1`, supersededAssignment)
+	question := "[@me](mention://member/" + me + ") can you pick the launch date?"
+	dbfx.Exec(t, `UPDATE issue SET description = $2 WHERE id = $1`, f.issueID, "Background.\n\n"+question)
 	asked := comment(f.issueID, nil, uuid.NewString())
 	answeredQ := comment(f.issueID, nil, uuid.NewString())
 	comment(f.issueID, answeredQ, me)
@@ -412,6 +418,7 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 		"archived pending app":      {legacy(f.issueID, "app_action_requested", `{"request_id":"`+appRequest("pending")+`"}`, true), want{"open", false}},
 		"archived decided app":      {legacy(f.issueID, "app_action_requested", `{"request_id":"`+appRequest("approved")+`"}`, true), want{"", true}},
 		"archived held assignment":  {legacy(f.issueID, "issue_assigned", `{}`, true), want{"open", false}},
+		"superseded assignment":     {supersededAssignment, want{"", true}},
 		"archived lost assignment":  {legacy(otherIssue, "issue_assigned", `{}`, true), want{"", true}},
 		"archived waiting mention":  {legacy(f.issueID, "mentioned", mention(asked), true), want{"open", false}},
 		"archived answered mention": {legacy(f.issueID, "mentioned", mention(answeredQ), true), want{"", true}},
@@ -428,6 +435,13 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, string(sql)); err != nil {
 		t.Fatalf("backfill: %v", err)
+	}
+	var description string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(body, '') FROM inbox_item WHERE id = $1`, cases["active description"].id).Scan(&description); err != nil {
+		t.Fatal(err)
+	}
+	if description != question {
+		t.Errorf("legacy description mention body = %q, want its question", description)
 	}
 	for name, c := range cases {
 		var state *string

@@ -27,9 +27,16 @@ WHERE i.request_state IS NULL
         SELECT 1 FROM app_action_request r
         WHERE r.id::text = i.details->>'request_id' AND r.status = 'pending'))
     OR
+    -- Only the latest assignment row: an issue assigned, reassigned away and
+    -- assigned back waits on its current assignment, not the superseded one.
     (i.type = 'issue_assigned' AND EXISTS (
         SELECT 1 FROM open_issue o
-        WHERE o.id = i.issue_id AND o.assignee_type = 'member' AND o.assignee_id = i.recipient_id))
+        WHERE o.id = i.issue_id AND o.assignee_type = 'member' AND o.assignee_id = i.recipient_id)
+     AND NOT EXISTS (
+        SELECT 1 FROM inbox_item later
+        WHERE later.workspace_id = i.workspace_id AND later.recipient_type = i.recipient_type
+          AND later.recipient_id = i.recipient_id AND later.issue_id = i.issue_id
+          AND later.type = 'issue_assigned' AND (later.created_at, later.id) > (i.created_at, i.id)))
     OR
     (i.type = 'mentioned' AND i.details->>'mention_via' = 'member'
      AND EXISTS (SELECT 1 FROM open_issue o WHERE o.id = i.issue_id)
@@ -43,3 +50,20 @@ WHERE i.request_state IS NULL
                   AND (c.resolved_at IS NOT NULL
                        OR (c.author_type = 'member' AND c.author_id = i.recipient_id AND c.created_at > i.created_at))))))
   );
+
+-- A description mention was written with an empty body. Give the open ones
+-- the description's paragraphs that name their recipient, so the row shows
+-- the question, as rows written from now on do.
+UPDATE inbox_item i SET body = asked.text
+FROM (
+    SELECT m.id, string_agg(btrim(paragraph), E'\n\n') AS text
+    FROM inbox_item m
+    JOIN issue iss ON iss.id = m.issue_id,
+         regexp_split_to_table(COALESCE(iss.description, ''), E'\r?\n\r?\n') AS paragraph
+    WHERE m.type = 'mentioned' AND m.request_state = 'open'
+      AND NULLIF(m.details->>'comment_id', '') IS NULL
+      AND COALESCE(m.body, '') = ''
+      AND strpos(paragraph, 'mention://member/' || m.recipient_id::text) > 0
+    GROUP BY m.id
+) asked
+WHERE i.id = asked.id;
