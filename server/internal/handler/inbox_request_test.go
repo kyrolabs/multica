@@ -572,3 +572,24 @@ func TestListInboxRequestsPagesThroughEveryRequest(t *testing.T) {
 		t.Fatalf("paged live list = %d rows, want only the update", len(live))
 	}
 }
+
+// A request closed in another tab between the check and the write: the reply
+// is rolled back with a conflict rather than posted as an answer.
+func TestReplyLosingToACloseIsRolledBack(t *testing.T) {
+	f := newRequestFixture(t)
+	id := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+	beforeInboxReplyAnswer = func() {
+		dbfx.Exec(t, `UPDATE inbox_item SET request_state = 'closed' WHERE id = $1`, id)
+	}
+	t.Cleanup(func() { beforeInboxReplyAnswer = nil })
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments",
+		map[string]any{"content": "too late", "inbox_request_id": id}), "X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID)
+	testutil.Call(t, testHandler.CreateComment, withURLParam(req, "id", f.issueID)).Want(http.StatusConflict)
+	var n int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM comment WHERE issue_id = $1 AND content = 'too late'`, f.issueID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 || requestState(t, id) != "closed" {
+		t.Fatalf("comments = %d, state = %q; want the reply rolled back and the request still closed", n, requestState(t, id))
+	}
+}

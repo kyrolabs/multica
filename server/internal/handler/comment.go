@@ -1970,6 +1970,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if errors.Is(err, errInboxRequestNotOpen) {
+		writeError(w, http.StatusConflict, "the request is no longer open")
+		return
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// The issue was deleted, possibly while this waited for its row lock.
 		writeError(w, http.StatusNotFound, "issue not found")

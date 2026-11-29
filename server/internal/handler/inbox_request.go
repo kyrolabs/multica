@@ -135,18 +135,30 @@ func (h *Handler) sameThread(r *http.Request, workspaceID, a, b pgtype.UUID) boo
 	return errA == nil && errB == nil && rootA.ID == rootB.ID
 }
 
+// errInboxRequestNotOpen rolls back a reply whose request was answered or
+// closed between the check and the write, so the reply is not posted as an
+// answer to a request that no longer waits for one.
+var errInboxRequestNotOpen = errors.New("inbox request no longer open")
+
+// beforeInboxReplyAnswer runs inside the comment's transaction just before its
+// answer is written. Tests use it to change the request in between.
+var beforeInboxReplyAnswer func()
+
 // answerInboxRequestWith records content as the request's answer inside the
-// comment's transaction. A request answered or closed meanwhile keeps that
-// outcome; the comment is still posted.
+// comment's transaction, or fails it with errInboxRequestNotOpen. A retry with
+// the same Idempotency-Key is served the committed comment before this runs.
 func answerInboxRequestWith(ctx context.Context, q *db.Queries, item *db.InboxItem, content string) error {
 	if item == nil {
 		return nil
+	}
+	if beforeInboxReplyAnswer != nil {
+		beforeInboxReplyAnswer()
 	}
 	_, err := q.AnswerInboxRequest(ctx, db.AnswerInboxRequestParams{
 		ID: item.ID, WorkspaceID: item.WorkspaceID, RecipientID: item.RecipientID, Answer: inbox.AnswerText(content),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return errInboxRequestNotOpen
 	}
 	return err
 }
