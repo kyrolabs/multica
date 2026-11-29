@@ -5,8 +5,11 @@ import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { inboxListOptions } from "@multica/core/inbox/queries";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import { WorkspaceSlugProvider } from "@multica/core/paths";
-import type { InboxItem } from "@multica/core/types";
+import type { InboxItem, Issue, TimelineEntry } from "@multica/core/types";
+
+const DESCRIPTION = "Background on the launch.\n\n[@me](mention://member/me) can you pick the launch date?";
 import { getTestResources } from "../../test/i18n";
 import { InboxRequestCards } from "./inbox-request-card";
 
@@ -36,14 +39,16 @@ function item(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
-function renderCards(items: InboxItem[]) {
+function renderCards(items: InboxItem[], selected: InboxItem = items[0]!, timeline: TimelineEntry[] = []) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(inboxListOptions("ws").queryKey, items);
+  qc.setQueryData(issueTimelineOptions("issue-1").queryKey, timeline);
+  qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, { id: "issue-1", description: DESCRIPTION } as unknown as Issue);
   return render(
     <I18nProvider locale="en" resources={getTestResources()}>
       <QueryClientProvider client={qc}>
         <WorkspaceSlugProvider slug="acme">
-          <InboxRequestCards wsId="ws" issueId="issue-1" />
+          <InboxRequestCards wsId="ws" item={selected} />
         </WorkspaceSlugProvider>
       </QueryClientProvider>
     </I18nProvider>,
@@ -57,16 +62,26 @@ afterEach(() => {
 });
 
 describe("InboxRequestCards", () => {
-  it("shows each open request with its question and who asked, and nothing for the rest", () => {
-    renderCards([
-      item({}),
-      item({ id: "answered", request_state: "answered", body: "old question" }),
-      item({ id: "update", type: "new_comment", request_state: null, body: "a report" }),
-    ]);
+  it("shows the selected request, its question and who asked", () => {
+    renderCards([item({}), item({ id: "req-2", body: "the other question" })]);
     expect(screen.getAllByRole("region", { name: "Needs your answer" })).toHaveLength(1);
     expect(screen.getByText("@S KYRO-57: approve the text?")).toBeInTheDocument();
     expect(screen.getByText(/Chief of Staff/)).toBeInTheDocument();
-    expect(screen.queryByText("old question")).toBeNull();
+    expect(screen.queryByText("the other question")).toBeNull();
+  });
+
+  it("shows the whole comment, as it reads now, past a long introduction", () => {
+    const long = "Context. ".repeat(60) + "Which option do you approve?";
+    renderCards([item({ body: long.slice(0, 50) })], undefined, [
+      { type: "comment", id: "question-1", actor_type: "agent", actor_id: "agent-1", created_at: "", content: long } as TimelineEntry,
+    ]);
+    expect(screen.getByText(/Which option do you approve\?$/)).toBeInTheDocument();
+  });
+
+  it("quotes the description's paragraph that mentions the viewer, for a mention there", () => {
+    renderCards([item({ body: "", details: { mention_via: "member" } })]);
+    expect(screen.getByText("@me can you pick the launch date?")).toBeInTheDocument();
+    expect(screen.queryByText(/Background/)).toBeNull();
   });
 
   it("posts the reply in the question's thread", async () => {
@@ -101,7 +116,7 @@ describe("InboxRequestCards", () => {
     expect(screen.getByRole("button", { name: "Close without answer" })).toBeInTheDocument();
   });
 
-  it("renders nothing once the issue has no open request", () => {
+  it("renders nothing once the request is no longer open", () => {
     const { container } = renderCards([item({ request_state: "closed" })]);
     expect(container).toBeEmptyDOMElement();
   });

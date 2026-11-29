@@ -1116,7 +1116,8 @@ export function InboxPage() {
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: isLiveTab ? (detailItem ?? undefined) : undefined,
-    card: isLiveTab ? <InboxRequestCards wsId={wsId} issueId={issueId} /> : undefined,
+    // The selected request's card: one per row, so two questions on an issue each open on their own.
+    card: isLiveTab && detailItem && isOpenRequest(detailItem) ? <InboxRequestCards wsId={wsId} item={detailItem} /> : undefined,
     bar: (issueActions) =>
       isArchivedView && detailItem ? (
         <InboxArchivedBar

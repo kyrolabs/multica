@@ -9,6 +9,7 @@ import { inboxListOptions } from "@multica/core/inbox/queries";
 import { isOpenRequest } from "@multica/core/inbox/requests";
 import { useAnswerInboxRequest, useCloseInboxRequest } from "@multica/core/inbox/mutations";
 import { useCreateComment } from "@multica/core/issues/mutations";
+import { issueDetailOptions, issueTimelineOptions } from "@multica/core/issues/queries";
 import type { InboxItem } from "@multica/core/types";
 import { useActorName } from "@multica/core/workspace/hooks";
 import { useT } from "../../i18n";
@@ -18,29 +19,27 @@ import { useTimeAgo } from "./inbox-list-item";
 import { InboxSnoozeMenu } from "./inbox-snooze-menu";
 import { useInboxSnooze } from "./use-inbox-snooze";
 
-const NO_ITEMS: InboxItem[] = [];
-
 /**
- * "Needs your answer" above an issue opened from the Inbox: one card per open
- * request on the issue, oldest first, with the question, who asked and when.
- * A mention's reply box posts in its thread, which answers it; "Close without
- * answer" closes it and leaves a note there. Renders nothing once the issue
- * has no open request.
+ * "Needs your answer" above an issue opened from the Inbox, for the open
+ * request the Inbox has selected: its full question, who asked and when. A
+ * mention's reply box posts in its thread (on the issue, for a mention in the
+ * description) and is recorded as this request's answer; "Close without
+ * answer" closes it and leaves a note there. Renders nothing once the request
+ * is no longer open.
  */
-export function InboxRequestCards({ wsId, issueId }: { wsId: string; issueId: string }) {
+export function InboxRequestCards({ wsId, item }: { wsId: string; item: InboxItem }) {
   const { data = NO_ITEMS } = useQuery(inboxListOptions(wsId));
-  const requests = data
-    .filter((item) => item.issue_id === issueId && !item.archived && isOpenRequest(item))
-    .sort((a, b) => a.created_at.localeCompare(b.created_at));
-  if (requests.length === 0) return null;
+  // The live row, so the card leaves as soon as the request is answered or closed.
+  const current = data.find((other) => other.id === item.id) ?? item;
+  if (!current.issue_id || current.archived || !isOpenRequest(current)) return null;
   return (
-    <div className="mb-6 flex flex-col gap-3">
-      {requests.map((item) => (
-        <InboxRequestCard key={item.id} item={item} issueId={issueId} />
-      ))}
+    <div className="mb-6">
+      <InboxRequestCard item={current} issueId={current.issue_id} />
     </div>
   );
 }
+
+const NO_ITEMS: InboxItem[] = [];
 
 function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string }) {
   const { t } = useT("inbox");
@@ -58,7 +57,7 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   const threadId = isMention ? (item.details?.comment_id ?? undefined) : undefined;
   const asker =
     item.actor_type && item.actor_type !== "system" && item.actor_id ? getActorName(item.actor_type, item.actor_id) : null;
-  const question = requestQuestion(item) || t(($) => $.request.assigned);
+  const question = useRequestQuestion(item, issueId) || t(($) => $.request.assigned);
   const replyLabel = threadId ? t(($) => $.request.reply_placeholder) : t(($) => $.request.reply_issue_placeholder);
   const busy = createComment.isPending || closeRequest.isPending || answerRequest.isPending;
 
@@ -98,7 +97,8 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
           <time dateTime={item.created_at}>{timeAgo(item.created_at)}</time>
         </span>
       </div>
-      <p className="mt-2 whitespace-pre-line text-body text-foreground">{question}</p>
+      {/* A long question scrolls inside the card rather than pushing the issue away. */}
+      <p className="mt-2 max-h-60 overflow-y-auto whitespace-pre-line text-body text-foreground">{question}</p>
       {isMention && (
         <Textarea
           value={reply}
@@ -145,9 +145,23 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   );
 }
 
-/** What the request asks, as plain text: the mention's comment, or the app request's summary. */
-function requestQuestion(item: InboxItem): string {
+/**
+ * What the request asks, as plain text, in full: the mention's comment as it
+ * reads now (the row keeps the text it arrived with), the paragraphs of the
+ * description that mention the viewer, or the app request's summary.
+ */
+function useRequestQuestion(item: InboxItem, issueId: string): string {
+  const mention = item.type === "mentioned";
+  const commentId = mention ? item.details?.comment_id : undefined;
+  const { data: timeline } = useQuery({ ...issueTimelineOptions(issueId), enabled: !!commentId });
+  const { data: issue } = useQuery({ ...issueDetailOptions(item.workspace_id, issueId), enabled: mention && !commentId });
   if (item.type === "issue_assigned") return "";
-  const text = item.type === "mentioned" ? (item.body ?? "") : (item.details?.summary ?? item.body ?? item.title);
-  return stripMentionMarkdown(text).trim();
+  if (!mention) return stripMentionMarkdown(item.details?.summary || item.body || item.title).trim();
+  if (commentId) {
+    const comment = timeline?.find((entry) => entry.type === "comment" && entry.id === commentId);
+    return stripMentionMarkdown(comment?.content ?? item.body ?? "").trim();
+  }
+  const description = issue?.description ?? "";
+  const paragraphs = description.split(/\n\s*\n/).filter((block) => block.includes(item.recipient_id));
+  return stripMentionMarkdown((paragraphs.length > 0 ? paragraphs.join("\n\n") : description) || item.body || "").trim();
 }
