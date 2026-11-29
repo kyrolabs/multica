@@ -1020,7 +1020,9 @@ export function InboxPage() {
         emptyLabel={
           hasActiveFilters && visibleItems.length === 0
             ? t(($) => $.filters.empty)
-            : undefined
+            : tab === "updates"
+              ? t(($) => $.list.updates_empty)
+              : undefined
         }
         emptyAction={
           hasActiveFilters && visibleItems.length === 0 ? (
@@ -1030,6 +1032,11 @@ export function InboxPage() {
               onClick={() => clearFilters(wsId)}
             >
               {t(($) => $.filters.clear)}
+            </Button>
+          ) : tab === "updates" && unreadCount > 0 ? (
+            // Updates empty is not Inbox Zero while requests still wait.
+            <Button variant="link" size="sm" onClick={() => push(inboxTabHref(wsPaths, "inbox"))}>
+              {t(($) => $.list.updates_empty_requests, { count: unreadCount })}
             </Button>
           ) : undefined
         }

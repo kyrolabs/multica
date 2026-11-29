@@ -837,6 +837,20 @@ describe("InboxPage", () => {
     expect(screen.getByTestId("row").textContent).toBe("archived-1");
   });
 
+  it("says Updates is empty on a phone, and points to the requests still waiting", () => {
+    reset();
+    layout.width = PHONE;
+    searchParams = new URLSearchParams("view=updates");
+    listData.active = [];
+    render(<InboxPage />);
+    // The test's `useT` names every string "Inbox": the list shows the Updates
+    // empty line and the way to the 2 open requests (useInboxUnreadCount).
+    const list = screen.getByTestId("list");
+    expect(within(list).getByText("Inbox", { selector: "p" })).toBeInTheDocument();
+    fireEvent.click(within(list).getByRole("button", { name: "Inbox" }));
+    expect(push).toHaveBeenLastCalledWith("/acme/inbox");
+  });
+
   it("switches between the tabs from a phone's header", () => {
     reset();
     searchParams = new URLSearchParams();
