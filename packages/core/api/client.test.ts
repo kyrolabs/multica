@@ -1062,6 +1062,15 @@ describe("ApiClient Inbox response schemas", () => {
     expect(String(fetchMock.mock.calls[2]![0])).toContain("cursor=c1");
   });
 
+  it("never appends requests to the shared fallback when the live list is malformed", async () => {
+    const request = { ...legacyRow, id: "private-request", type: "mentioned", request_state: "open" };
+    vi.stubGlobal("fetch", inboxServer({ not: "a list" }, [{ items: [request], next_cursor: null }]));
+    await expect(new ApiClient("https://api.example.test").listInbox()).resolves.toHaveLength(1);
+    // Another workspace whose list and requests both fail reads nothing.
+    vi.stubGlobal("fetch", inboxServer({ not: "a list" }, [404]));
+    await expect(new ApiClient("https://api.example.test").listInbox()).resolves.toEqual([]);
+  });
+
   it("takes requests from the live list when an older server has no requests endpoint", async () => {
     vi.stubGlobal("fetch", inboxServer([legacyRow], [404]));
     await expect(new ApiClient("https://api.example.test").listInbox()).resolves.toHaveLength(1);
