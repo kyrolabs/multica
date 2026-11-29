@@ -243,3 +243,35 @@ func TestInboxRequest_CloseNoteAndPlainCommentAnswerNothing(t *testing.T) {
 		t.Fatalf("open=%d answered=%d, want all 3 still open", open, answered)
 	}
 }
+
+// A mention in the description carries the paragraph that asks, so its row
+// shows the question rather than only "Mentioned".
+func TestInboxRequest_DescriptionMentionCarriesItsParagraph(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-description@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+
+	question := mentionOf(stephane) + " can you pick the launch date?"
+	description := "Background on the launch.\n\n" + question
+	member := "member"
+	bus.Publish(events.Event{
+		Type: protocol.EventIssueUpdated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: testUserID,
+		Payload: map[string]any{
+			"issue":               handler.IssueResponse{ID: issueID, WorkspaceID: testWorkspaceID, Title: "request test", Status: "todo", Description: &description, AssigneeType: &member},
+			"description_changed": true,
+		},
+	})
+	var body, state string
+	if err := testPool.QueryRow(context.Background(), `
+		SELECT COALESCE(body, ''), COALESCE(request_state, '') FROM inbox_item
+		WHERE issue_id = $1 AND recipient_id = $2 AND type = 'mentioned'`, issueID, stephane).Scan(&body, &state); err != nil {
+		t.Fatal(err)
+	}
+	if body != question || state != "open" {
+		t.Fatalf("body=%q state=%q, want the asking paragraph and an open request", body, state)
+	}
+}

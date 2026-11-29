@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
@@ -70,4 +71,24 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 			slog.Error("inbox: close assignment requests failed", "issue_id", issue.ID, "error", err)
 		}
 	})
+}
+
+// descriptionMentionText is what a description mention asks: the paragraphs
+// of the description that mention one of mentions, so the row shows the
+// question, as a comment mention's row shows its comment. Paragraphs are
+// separated by a blank line; the whole description when none matches.
+func descriptionMentionText(description string, mentions []mention) string {
+	var parts []string
+	for _, paragraph := range strings.Split(strings.ReplaceAll(description, "\r\n", "\n"), "\n\n") {
+		for _, m := range mentions {
+			if strings.Contains(paragraph, "mention://"+m.Type+"/"+m.ID) {
+				parts = append(parts, strings.TrimSpace(paragraph))
+				break
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return strings.TrimSpace(description)
+	}
+	return strings.Join(parts, "\n\n")
 }

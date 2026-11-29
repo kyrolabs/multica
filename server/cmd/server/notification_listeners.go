@@ -1107,7 +1107,7 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 					}
 				}
 				notifyMentionedMembers(bus, queries, e, added, issue.ID, issue.Title, issue.Status,
-					issue.Title, "", skip, emptyDetails)
+					issue.Title, descriptionMentionText(*issue.Description, added), skip, emptyDetails)
 			}
 		}
 
