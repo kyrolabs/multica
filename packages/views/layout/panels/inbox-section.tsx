@@ -550,7 +550,7 @@ export function InboxSection({
           </div>
         ) : list.load === "loaded" ? (
           <p className={cn(PANEL_ROW_CLASS, "pl-[2.375rem] text-caption text-faint-foreground")}>
-            {t(($) => $.panels.work.inbox_empty)}
+            {tab === "updates" ? tInbox(($) => $.list.updates_empty) : t(($) => $.panels.work.inbox_empty)}
           </p>
         ) : null}
         </InboxContextMenuProvider>

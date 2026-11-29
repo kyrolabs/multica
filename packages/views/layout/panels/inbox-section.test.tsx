@@ -622,7 +622,7 @@ describe("InboxSection", () => {
 
     renderSection([]);
     expect(rows()).toHaveLength(0);
-    expect(screen.getByText("No notifications")).not.toHaveAttribute("href");
+    expect(screen.getByText("No updates")).not.toHaveAttribute("href");
     expect(screen.queryByRole("link")).toBeNull();
   });
 
@@ -1376,7 +1376,7 @@ describe("InboxSection while the Inbox loads", () => {
     renderUnloaded();
     await advance(0);
     // Waiting out Retry-After is not an empty Inbox.
-    expect(screen.queryByText("No notifications")).toBeNull();
+    expect(screen.queryByText("No updates")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
 
     await advance(2000);
@@ -1391,7 +1391,7 @@ describe("InboxSection while the Inbox loads", () => {
 
     expect(apiMock.listInbox).toHaveBeenCalledTimes(4);
     expect(screen.getByRole("alert")).toHaveTextContent("Failed to load notifications");
-    expect(screen.queryByText("No notifications")).toBeNull();
+    expect(screen.queryByText("No updates")).toBeNull();
 
     apiMock.listInbox.mockResolvedValue([item({ id: "n1", issue_id: "issue-a", title: "Back again" })]);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -1421,7 +1421,7 @@ describe("InboxSection while the Inbox loads", () => {
     apiMock.listInbox.mockResolvedValue([]);
     renderUnloaded();
     await advance(0);
-    expect(screen.getByText("No notifications")).toBeInTheDocument();
+    expect(screen.getByText("No updates")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
