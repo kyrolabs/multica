@@ -43,7 +43,8 @@ import type { InboxItem, SnoozedInboxIssue } from "@multica/core/types";
 import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
-import { getInboxDisplayTitle, inboxRowHref, isAutopilotQuotaNotice } from "../../inbox/components/inbox-display";
+import { getInboxDisplayTitle, getInboxMentionLine, inboxRowHref, isAutopilotQuotaNotice } from "../../inbox/components/inbox-display";
+import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
 import { inboxTabFromParam, inboxTabHref, type InboxTab, type InboxView } from "../../inbox/components/inbox-view";
 import { InboxTabs } from "../../inbox/components/inbox-tabs";
 import { InboxArchiveAllDialog } from "../../inbox/components/inbox-archive-all-dialog";
@@ -971,6 +972,12 @@ const InboxRow = memo(function InboxRow({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   // Back from a snooze, until it is read: the row says so in place of the actor line.
   const returned = unread && inboxSnoozeReturnedAt(item) !== null;
+  // A compact row has one line: a mention shows what was asked there, since
+  // the question is the reason the row exists. The full row shows it below.
+  // A full row whose second line holds a status (back from a snooze, or kept in
+  // place after leaving the Inbox) moves the question up too.
+  const rowText =
+    ((compact || returned || kept) && item.type === "mentioned" && getInboxMentionLine(item)) || title;
   const at = new Date(inboxRowTime(item)).toISOString();
   // Hidden while the row's buttons stand in its place.
   const yields = cn(
@@ -1021,6 +1028,10 @@ const InboxRow = memo(function InboxRow({
     </span>
   );
   const statusText = status && <span className="sr-only">, {statusLabelOf(status)}</span>;
+  // The ticket number tells rows apart and is what people search by.
+  const issueKey = item.issue_identifier && (
+    <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{item.issue_identifier}</span>
+  );
   const titleText = (
     <ShimmerText
       active={running}
@@ -1032,7 +1043,7 @@ const InboxRow = memo(function InboxRow({
         kept && !running && "text-muted-foreground",
       )}
     >
-      {title}
+      {rowText}
     </ShimmerText>
   );
 
@@ -1102,6 +1113,7 @@ const InboxRow = memo(function InboxRow({
           >
             {compact ? (
               <>
+                {issueKey}
                 {titleText}
                 {statusText}
                 {agentBadge}
@@ -1123,6 +1135,7 @@ const InboxRow = memo(function InboxRow({
             ) : (
               <>
                 <span className="flex min-w-0 items-center gap-2 leading-5">
+                  {issueKey}
                   {titleText}
                   {statusText}
                   {agentBadge || time}
@@ -1372,10 +1385,14 @@ function SnoozedSectionRow({
   const locale = useLocale();
   const p = useWorkspacePaths();
   // The list carries the title and status; only an older server's leaves the row to fetch the issue.
-  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, entry.issue_id), enabled: !entry.issue_title });
+  const { data: issue } = useQuery({
+    ...issueDetailOptions(wsId, entry.issue_id),
+    enabled: !entry.issue_title || !entry.issue_identifier,
+  });
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const backAt = formatSnoozeTime(new Date(entry.snoozed_until), new Date(), locale);
-  const title = issue?.title ?? entry.issue_title ?? entry.issue_identifier ?? "";
+  const issueKey = entry.issue_identifier || issue?.identifier;
+  const title = issue?.title ?? entry.issue_title ?? issueKey ?? "";
   const status = issue?.status ?? entry.issue_status;
   const unsnoozeLabel = t(($) => $.snooze.unsnooze);
   const isPresent = useIsPresent();
@@ -1415,6 +1432,9 @@ function SnoozedSectionRow({
           aria-current={active ? "page" : undefined}
           className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
+          {issueKey && title !== issueKey && (
+            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{issueKey}</span>
+          )}
           <span className="min-w-0 flex-1 truncate">{title}</span>
           <span
             title={t(($) => $.snooze.back_at, { time: backAt })}
@@ -1551,6 +1571,8 @@ function ArchivedSectionRow({
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(item.workspace_id);
   const Icon = INBOX_TYPE_ICONS[inboxTypeGroup(item.type)];
   const title = inboxRowTitle(item, typeLabels);
+  // One line, like the compact row: a mention shows its question.
+  const rowText = (item.type === "mentioned" && getInboxMentionLine(item)) || title;
   const status = item.issue_status;
   const restoreLabel = t(($) => $.detail.restore);
   const requestLanding = useInboxSelectionStore((s) => s.requestLanding);
@@ -1603,7 +1625,10 @@ function ArchivedSectionRow({
           aria-current={active ? "page" : undefined}
           className={cn(ISSUE_ROW_LINK_CLASS, "gap-2.5 group-focus-within/inbox:pr-5 group-hover/inbox:pr-5")}
         >
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{title}</span>
+          {item.issue_identifier && (
+            <span className="shrink-0 text-caption tabular-nums text-faint-foreground">{item.issue_identifier}</span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{rowText}</span>
           <span className="shrink-0 text-caption tabular-nums text-faint-foreground group-hover/inbox:invisible group-focus-within/inbox:invisible">
             {timeAgo(new Date(inboxRowTime(item)).toISOString())}
           </span>
@@ -1687,7 +1712,12 @@ function InboxRowCard({
   const { data: issue } = useQuery({ ...issueDetailOptions(item.workspace_id, item.issue_id ?? ""), enabled: !!item.issue_id });
   const unread = item.read !== true;
   // A comment gets its own block, so the line above names only the kind.
-  const comment = item.type === "new_comment" && item.body ? item.body : null;
+  const comment =
+    item.type === "new_comment" && item.body
+      ? item.body
+      : item.type === "mentioned" && item.body
+        ? stripMentionMarkdown(item.body)
+        : null;
   const status = item.issue_status;
   const onToggleRead = unread ? onMarkRead : onMarkUnread;
   const hasIconActions = !!(onToggleRead || onSnooze || onArchive || onUnsubscribe);

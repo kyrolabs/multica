@@ -166,6 +166,11 @@ export function InboxListItem({
                 />
               )}
             </AnimatePresence>
+            {item.issue_identifier && (
+              <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
+                {item.issue_identifier}
+              </span>
+            )}
             <span
               className={`truncate text-body transition-colors ${showUnread ? "font-medium" : "text-muted-foreground"}`}
             >

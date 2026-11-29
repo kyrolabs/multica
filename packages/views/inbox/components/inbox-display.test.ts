@@ -4,6 +4,7 @@ import { paths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
 import {
   getInboxDisplayTitle,
+  getInboxMentionLine,
   getQuickCreateOutcomeDetail,
   inboxRowHref,
   isAutopilotQuotaNotice,
@@ -176,5 +177,22 @@ describe("inboxRowHref", () => {
   it("opens an issue-less notification by its own id, on the tab it is listed in", () => {
     expect(inboxRowHref(p, item({ id: "n-1", issue_id: null }))).toBe("/acme/inbox?issue=n-1");
     expect(inboxRowHref(p, item({}), "archived")).toBe("/acme/inbox?view=archived&issue=issue-1");
+  });
+});
+
+describe("getInboxMentionLine", () => {
+  it("returns the first line of the comment with mention links as names", () => {
+    expect(
+      getInboxMentionLine(
+        item({
+          type: "mentioned",
+          body: "\n[@Stéphane](mention://member/u-1) KYRO-57: approve the text?\n\n1. Approve",
+        }),
+      ),
+    ).toBe("@Stéphane KYRO-57: approve the text?");
+  });
+
+  it("is empty without a body", () => {
+    expect(getInboxMentionLine(item({ type: "mentioned", body: null }))).toBe("");
   });
 });

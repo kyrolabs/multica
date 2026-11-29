@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api";
@@ -465,6 +465,19 @@ describe("InboxSection", () => {
 
   it("says when the open row comes back once another window snoozed it, rather than that it was archived", async () => {
     const open = item({ id: "n1", issue_id: "issue-a", title: "Open one" });
+    await expectSnoozedOpenRow(open, /^Open one/);
+  });
+
+  it("keeps a mention's question on the open row once another window snoozed it", async () => {
+    const mention = item({ id: "n1", issue_id: "issue-a", issue_identifier: "DEV-3", type: "mentioned", title: "Release", body: "Ship Friday?" });
+    const row = await expectSnoozedOpenRow(mention, /^DEV-3\s*Ship Friday\?/);
+    expect(row).not.toHaveTextContent("Release");
+    cleanup();
+    const bodyless = item({ id: "n1", issue_id: "issue-a", issue_identifier: "DEV-3", type: "mentioned", title: "Release", body: null });
+    await expectSnoozedOpenRow(bodyless, /^DEV-3\s*Release/);
+  });
+
+  async function expectSnoozedOpenRow(open: InboxItem, name: RegExp) {
     const other = item({ id: "n2", issue_id: "issue-b", title: "Other one", created_at: "2026-11-09T08:00:00Z" });
     const { client } = renderSection([open, other], "issue-a");
     const until = new Date(Date.now() + 26 * 60 * 60 * 1000).toISOString();
@@ -475,11 +488,13 @@ describe("InboxSection", () => {
       client.setQueryData(["inbox", "ws-1", "list"], [other]);
     });
 
-    const row = screen.getByRole("link", { name: /^Open one/ });
+    // The status arrives a render later, and with it the question in the first line.
+    const row = await screen.findByRole("link", { name });
     await waitFor(() => expect(row).toHaveTextContent(/Back .* · Leaves the Inbox when you move on/));
     expect(row).toHaveAttribute("aria-current", "page");
     expect(row).not.toHaveTextContent("Archived");
-  });
+    return row;
+  }
 
   it("caps the list at the chosen number of rows, with the rest behind Show more", () => {
     useSidebarTreeStore.setState({ inboxSettings: { ...DEFAULT_SIDEBAR_INBOX_SETTINGS, limit: 5 } });
@@ -829,6 +844,66 @@ describe("InboxSection", () => {
     expect(state.unsnooze).toHaveBeenCalledWith(expect.objectContaining({ id: "z1" }));
   });
 
+  it("shows a mention's question on the compact row, and the title without a body", () => {
+    useSidebarTreeStore.setState({ inboxSettings: { ...DEFAULT_SIDEBAR_INBOX_SETTINGS, compact: true } });
+    renderSection([
+      item({ id: "n1", issue_id: "issue-a", issue_identifier: "KYRO-57", type: "mentioned", title: "Campaign", body: "[@Leo](mention://member/m-1) Approve the text?\nDetails" }),
+      item({ id: "n2", issue_id: "issue-b", issue_identifier: "KYRO-58", type: "mentioned", title: "Bodyless", body: null }),
+    ]);
+    expect(rows()[0]).toHaveTextContent("KYRO-57@Leo Approve the text?");
+    expect(rows()[0]).not.toHaveTextContent("Details");
+    expect(rows()[1]).toHaveTextContent("KYRO-58Bodyless");
+  });
+
+  it("names a snoozed issue by the fetched identifier when the entry has none", async () => {
+    apiMock.getIssue.mockResolvedValue({ id: "issue-z", identifier: "DEV-26", title: "Ship the release notes", status: "todo" });
+    renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
+      {
+        issue_id: "issue-z",
+        issue_title: "Ship the release notes",
+        issue_status: "todo",
+        item_id: "z1",
+        snoozed_until: "2099-01-01T09:00:00Z",
+        snoozed_at: "2026-11-10T09:00:00Z",
+        updates: 0,
+      },
+    ]);
+    fireEvent.click(screen.getByRole("tab", { name: /^Snoozed/ }));
+    expect(await screen.findByRole("link", { name: /^DEV-26\s*Ship the release notes/ })).toBeInTheDocument();
+  });
+
+  it("shows a mention's question on an archived row, and the title without a body", async () => {
+    apiMock.listArchivedInboxPage.mockResolvedValue({
+      items: [
+        item({ id: "a1", issue_id: "issue-a", issue_identifier: "DEV-3", type: "mentioned", title: "Release", body: "\nShip Friday?\nMore", archived: true }),
+        item({ id: "a2", issue_id: "issue-b", issue_identifier: "DEV-4", type: "mentioned", title: "Bodyless", body: null, archived: true }),
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    renderSection([], null, "/acme/inbox?view=archived");
+    expect(await screen.findByRole("link", { name: /^DEV-3\s*Ship Friday\?/ })).not.toHaveTextContent("Release");
+    expect(screen.getByRole("link", { name: /^DEV-4\s*Bodyless/ })).toBeInTheDocument();
+  });
+
+  it("keeps a mention's question on a full row back from a snooze", () => {
+    useSidebarTreeStore.setState({ inboxSettings: { ...DEFAULT_SIDEBAR_INBOX_SETTINGS, compact: false } });
+    const snooze = { snoozed_until: "2026-11-12T09:00:00Z", snoozed_at: "2026-11-10T09:00:00Z" };
+    renderSection([
+      item({ id: "n1", issue_id: "issue-a", issue_identifier: "DEV-3", type: "mentioned", title: "Release", body: "Ship Friday?", created_at: "2026-11-10T08:00:00Z", ...snooze }),
+      item({ id: "n2", issue_id: "issue-b", issue_identifier: "DEV-4", type: "mentioned", title: "Bodyless", body: null, created_at: "2026-11-10T07:00:00Z", ...snooze }),
+    ]);
+    expect(rows()[0]).toHaveTextContent("DEV-3Ship Friday?");
+    expect(rows()[0]).toHaveTextContent("Snooze ended");
+    expect(rows()[1]).toHaveTextContent("DEV-4Bodyless");
+    expect(rows()[1]).toHaveTextContent("Snooze ended");
+  });
+
+  it("leads an inbox row with its ticket number", () => {
+    renderSection([item({ id: "n1", issue_id: "issue-a", issue_identifier: "KYRO-57", title: "Approve the text" })]);
+    expect(screen.getByRole("link", { name: /^KYRO-57\s*Approve the text/ })).toBeInTheDocument();
+  });
+
   it("shows a snoozed issue's title and status from the list without fetching the issue", async () => {
     renderSection([item({ id: "n1", issue_id: "issue-a" })], null, "/acme/issues", [], [
       {
@@ -844,7 +919,7 @@ describe("InboxSection", () => {
     ]);
 
     fireEvent.click(screen.getByRole("tab", { name: /^Snoozed/ }));
-    expect(await screen.findByRole("link", { name: /^Ship the release notes/ })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: /^MUL-26\s*Ship the release notes/ })).toBeInTheDocument();
     expect(document.querySelector('[data-inbox-snoozed-row] [data-mc="status-icon"]')).not.toBeNull();
     // The unread row above is warmed once idle; the snoozed issue itself is never fetched.
     expect(apiMock.getIssue.mock.calls.flat()).not.toContain("issue-z");

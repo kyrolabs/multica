@@ -433,3 +433,14 @@ describe("InboxListItem status glyph", () => {
     expect(icon.getAttribute("data-color")).toBe("");
   });
 });
+
+describe("InboxListItem ticket number", () => {
+  it("shows the issue identifier before the title", () => {
+    const { container } = renderRow({
+      item: item({ issue_identifier: "KYRO-57" }),
+      view: "inbox",
+    });
+
+    expect(container.textContent).toContain("KYRO-57");
+  });
+});

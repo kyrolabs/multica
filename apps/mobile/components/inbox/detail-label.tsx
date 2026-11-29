@@ -20,6 +20,7 @@ import { Text } from "@/components/ui/text";
 import { StatusIcon } from "@/components/ui/status-icon";
 import { PriorityIcon } from "@/components/ui/priority-icon";
 import { useActorLookup } from "@/data/use-actor-name";
+import { getInboxMentionLine } from "@/lib/inbox-display";
 import { useIssueStatuses } from "@/lib/use-issue-statuses";
 import { i18n, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -151,6 +152,8 @@ export function InboxDetailLabel({
         return details.to
           ? t("type.set_due_date", { date: shortDate(details.to) })
           : t("type.removed_due_date");
+      case "mentioned":
+        return getInboxMentionLine(item) || t(TYPE_KEY[item.type]);
       case "new_comment":
         return singleLine(item.body) || t(TYPE_KEY[item.type]);
       case "reaction_added":

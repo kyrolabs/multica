@@ -4,6 +4,7 @@ import {
   deduplicateInboxItems,
   getAutopilotQuotaBody,
   getInboxDisplayTitle,
+  getInboxMentionLine,
   getInboxNavigationTarget,
   getInboxNoticeBody,
   resolveTimelineHighlight,
@@ -203,5 +204,26 @@ describe("getInboxNoticeBody", () => {
         item({ issue_id: null, type: "autopilot_paused", body: "Paused" }),
       ),
     ).toBe("Paused");
+  });
+});
+
+describe("getInboxMentionLine", () => {
+  it("matches web: first line, mention links as names", () => {
+    expect(
+      getInboxMentionLine(
+        item({
+          type: "mentioned",
+          body: "[@Stéphane](mention://member/u-1) KYRO-57: approve?\n1. Approve",
+        }),
+      ),
+    ).toBe("@Stéphane KYRO-57: approve?");
+  });
+
+  it("keeps escaped brackets in a mentioned name", () => {
+    expect(
+      getInboxMentionLine(
+        item({ type: "mentioned", body: "[@David\\[TF\\]](mention://agent/a-1) ready?" }),
+      ),
+    ).toBe("@David[TF] ready?");
   });
 });

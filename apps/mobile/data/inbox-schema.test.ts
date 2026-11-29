@@ -162,4 +162,13 @@ describe("inbox unread summary schema", () => {
       InboxUnreadSummarySchema.safeParse([{ count: 3 }]).success,
     ).toBe(false);
   });
+
+  it("keeps a string issue identifier and drops a malformed one", () => {
+    const parsed = InboxListSchema.parse([
+      { id: "a", recipient_type: "member", type: "mentioned", issue_identifier: "KYRO-57" },
+      { id: "b", recipient_type: "member", type: "mentioned", issue_identifier: { bad: true } },
+      { id: "c", recipient_type: "member", type: "mentioned", issue_identifier: "" },
+    ]);
+    expect(parsed.map((row) => row.issue_identifier)).toEqual(["KYRO-57", null, null]);
+  });
 });

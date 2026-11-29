@@ -6,7 +6,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import type { InboxItem, InboxItemType, IssueStatus, IssuePriority } from "@multica/core/types";
-import { getQuickCreateOutcomeDetail } from "./inbox-display";
+import { getInboxMentionLine, getQuickCreateOutcomeDetail } from "./inbox-display";
 import { useLocale, useT } from "../../i18n";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { priorityLabel } from "../../issues/utils/priority-label";
@@ -125,6 +125,10 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
     case "due_date_changed": {
       if (details.to) return <span>{t(($) => $.labels.set_due_date_to, { date: shortDate(details.to, locale) })}</span>;
       return <span>{t(($) => $.labels.removed_due_date)}</span>;
+    }
+    case "mentioned": {
+      const line = getInboxMentionLine(item);
+      return <span>{line || typeLabels[item.type]}</span>;
     }
     case "new_comment": {
       if (item.body) return <span>{item.body}</span>;

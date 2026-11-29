@@ -1,6 +1,7 @@
 import { inboxRowKey } from "@multica/core/inbox/open-row";
 import { issueRouteRef, type IssueRouteRef, type WorkspacePaths } from "@multica/core/paths";
 import type { InboxItem } from "@multica/core/types";
+import { stripMentionMarkdown } from "../../issues/utils/strip-mention-markdown";
 import { inboxTabHref, type InboxTab } from "./inbox-view";
 
 function singleLine(value: string | null | undefined): string {
@@ -65,6 +66,16 @@ export function isAutopilotQuotaNotice(type: InboxItem["type"]): boolean {
  */
 export function isQuotaNotice(type: InboxItem["type"]): boolean {
   return type === "autopilot_quota_exceeded" || type === "app_tool_calls_quota_exceeded";
+}
+
+/**
+ * The first non-blank line of a mention's comment, with mention links shown
+ * as their names: what a mention row and its hover card show instead of the
+ * word "Mentioned". Empty when the row carries no body.
+ */
+export function getInboxMentionLine(item: InboxItem): string {
+  const line = (item.body ?? "").split("\n").find((l) => l.trim());
+  return singleLine(line && stripMentionMarkdown(line));
 }
 
 export function getQuickCreateOutcomeDetail(item: InboxItem): string {

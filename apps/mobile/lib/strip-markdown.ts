@@ -24,7 +24,11 @@ export function stripMarkdown(md: string): string {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "📷")
     // Mention links — keep the label (already includes `@` or the
     // issue identifier verbatim per `mention-extension.ts`).
-    .replace(/\[([^\]]+)\]\(mention:\/\/[^)]+\)/g, "$1")
+    // Escaped brackets in a name (`[@David\[TF\]](mention://…)`) are part
+    // of the label, as in the editor's tokenizer.
+    .replace(/\[((?:\\.|[^\]\\])+)\]\(mention:\/\/[^)]+\)/g, (_, label: string) =>
+      label.replace(/\\([[\]])/g, "$1"),
+    )
     // Plain links last — strip the URL, keep the label.
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     // Collapse multi-blank-line runs to single \n so the preview budget

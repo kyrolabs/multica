@@ -164,3 +164,21 @@ describe("InboxDetailLabel in a truncated row", () => {
     expect(label.textContent).toMatch(/\S\s+\S/);
   });
 });
+
+describe("InboxDetailLabel mentions", () => {
+  it("shows the mention's first line instead of the word Mentioned", () => {
+    const { container } = render(
+      <InboxDetailLabel
+        item={item({ type: "mentioned", body: "[@Stéphane](mention://member/u-1) Approve?\nMore" })}
+      />,
+    );
+
+    expect(container.textContent).toBe("@Stéphane Approve?");
+  });
+
+  it("falls back to the type label without a body", () => {
+    const { container } = render(<InboxDetailLabel item={item({ type: "mentioned" })} />);
+
+    expect(container.textContent).toBe(en.types.mentioned);
+  });
+});

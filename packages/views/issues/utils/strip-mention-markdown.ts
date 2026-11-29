@@ -12,7 +12,9 @@
  */
 export function stripMentionMarkdown(text: string): string {
   return text.replace(
-    /(?<![\\])\[(@?)((?:\\.|[^\]])+)\]\(mention:\/\/\w+\/[^)]+\)/g,
+    // The escape and plain-character branches must not both match a backslash:
+    // overlapping alternatives backtrack exponentially on malformed input.
+    /(?<![\\])\[(@?)((?:\\.|[^\]\\])+)\]\(mention:\/\/\w+\/[^)]+\)/g,
     (_, prefix: string, rawLabel: string) => {
       const label = rawLabel.replace(/\\\[/g, "[").replace(/\\\]/g, "]");
       return `${prefix}${label}`;

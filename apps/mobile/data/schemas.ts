@@ -584,6 +584,8 @@ const InboxItemSchema: z.ZodType<InboxItem> = z.object({
     .enum(["action_required", "attention", "info"])
     .catch("info"),
   issue_id: z.string().nullable().default(null),
+  // Rendered as text on the row; a malformed value is dropped, as on web.
+  issue_identifier: z.string().min(1).nullish().catch(null),
   title: z.string().default(""),
   body: z.string().nullable().default(null),
   issue_status: z.string().nullable().default(null) as unknown as z.ZodType<

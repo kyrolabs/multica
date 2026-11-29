@@ -44,6 +44,11 @@ export function InboxRow({ item, onPress }: Props) {
               {isUnread ? (
                 <View className="size-1.5 rounded-full bg-brand shrink-0" />
               ) : null}
+              {item.issue_identifier ? (
+                <Text className="text-xs text-muted-foreground shrink-0">
+                  {item.issue_identifier}
+                </Text>
+              ) : null}
               <Text
                 className={cn(
                   "flex-1 text-sm",

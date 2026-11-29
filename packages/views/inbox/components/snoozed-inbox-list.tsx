@@ -66,11 +66,13 @@ function SnoozedInboxRow({
   const { t } = useT("inbox");
   const locale = useLocale();
   // The list carries the title and status; only an older server's leaves the row to fetch the issue.
-  const { data: issue } = useQuery({ ...issueDetailOptions(wsId, entry.issue_id), enabled: !entry.issue_title });
+  const { data: issue } = useQuery({
+    ...issueDetailOptions(wsId, entry.issue_id), enabled: !entry.issue_title || !entry.issue_identifier,
+  });
   const { categoryOf, colorOf, iconOf } = useIssueStatuses(wsId);
   const title = issue?.title ?? entry.issue_title;
   const status = issue?.status ?? entry.issue_status;
-  const identifier = issue?.identifier ?? entry.issue_identifier;
+  const identifier = entry.issue_identifier || issue?.identifier;
   const backAt = t(($) => $.snooze.back_at, { time: formatSnoozeTime(new Date(entry.snoozed_until), new Date(), locale) });
   return (
     <button
@@ -98,8 +100,8 @@ function SnoozedInboxRow({
       <span className="min-w-0 flex-1">
         {title ? (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-body">{title}</span>
             {identifier && <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{identifier}</span>}
+            <span className="truncate text-body">{title}</span>
           </span>
         ) : (
           <Skeleton className="h-4 w-3/4" />

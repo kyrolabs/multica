@@ -57,6 +57,15 @@ describe("stripMentionMarkdown", () => {
     expect(stripMentionMarkdown("hello world")).toBe("hello world");
   });
 
+  it("returns fast on a long malformed mention", () => {
+    // Guards the disjoint escape/plain branches: overlapping alternatives can
+    // backtrack exponentially in engines without V8's protections.
+    const body = "[@" + "\\".repeat(5000) + "x";
+    const start = performance.now();
+    expect(stripMentionMarkdown(body)).toBe(body);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
+
   it("handles empty string", () => {
     expect(stripMentionMarkdown("")).toBe("");
   });

@@ -9,6 +9,7 @@
 import type { InboxItem, TimelineEntry } from "@multica/core/types";
 import { groupInboxItemsByIssue } from "@multica/core/inbox/group";
 import { i18n } from "@/lib/i18n/singleton";
+import { stripMarkdown } from "@/lib/strip-markdown";
 
 function formatResetAt(value: string | undefined): string {
   if (!value) return "";
@@ -55,6 +56,15 @@ export function getInboxNoticeBody(item: InboxItem): string | null {
     return i18n.t("inbox:body.app_tool_calls_limit", { limit: item.details.limit, resetAt });
   }
   return getAutopilotQuotaBody(item);
+}
+
+/**
+ * First non-blank line of a mention's comment, mention links shown as names.
+ * Mirrors getInboxMentionLine in packages/views/inbox/components/inbox-display.ts.
+ */
+export function getInboxMentionLine(item: InboxItem): string {
+  const text = stripMarkdown(item.body ?? "");
+  return singleLine(text.split("\n").find((line) => line.trim()));
 }
 
 function singleLine(value: string | null | undefined): string {
