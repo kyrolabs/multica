@@ -611,3 +611,19 @@ func TestAnswerIssueInboxRequestsElsewhere(t *testing.T) {
 	}
 	call().Want(http.StatusConflict)
 }
+
+// A caller who lost access to the issue's private project answers nothing
+// there: the decision and its request stay open.
+func TestAnswerIssueInboxRequestsElsewhereRefusesAHiddenIssue(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Ship?", "options": []string{"Yes", "No"}})
+	row := f.mentionRow(t, d)
+	private := dbfx.Project(t, "Private", testutil.Cols{"workspace_id": f.workspaceID, "visibility": "private"})
+	dbfx.Exec(t, `UPDATE issue SET project_id = $1 WHERE id = $2`, private, f.issueID)
+	req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/inbox/issues/"+f.issueID+"/answer-elsewhere", map[string]any{"answer": "In chat: yes"}),
+		"X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID)
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.AnswerIssueInboxRequestsElsewhere), withURLParam(req, "issueId", f.issueID)).Want(http.StatusNotFound)
+	if s, _ := decisionState(t, d.ID); s != "open" || requestState(t, row) != "open" {
+		t.Fatalf("after a hidden issue: decision=%q request=%q, want both open", s, requestState(t, row))
+	}
+}

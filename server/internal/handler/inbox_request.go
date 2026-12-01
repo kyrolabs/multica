@@ -231,12 +231,19 @@ func (h *Handler) AnswerIssueInboxRequestsElsewhere(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	wsUUID, ok := parseUUIDOrBadRequest(w, ctxWorkspaceID(r.Context()), "workspace id")
+	workspaceID := ctxWorkspaceID(r.Context())
+	wsUUID, ok := parseUUIDOrBadRequest(w, workspaceID, "workspace id")
 	if !ok || !h.requireInboxOwnerAccess(w, r, userID, wsUUID) {
 		return
 	}
 	issueID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "issueId"), "issue id")
 	if !ok {
+		return
+	}
+	// An issue in a private project the caller cannot see (never granted, or
+	// revoked since their questions arrived) answers like a missing one, as
+	// for a single request (loadInboxItemForUser).
+	if !h.requireIssueIDVisible(w, r, workspaceID, issueID, http.StatusNotFound, "issue not found") {
 		return
 	}
 	var req AnswerInboxRequestElsewhereRequest

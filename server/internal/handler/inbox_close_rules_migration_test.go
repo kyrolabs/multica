@@ -10,12 +10,11 @@ import (
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
 
-// kyro_003 applies the run-time close rules to the requests open when it
-// runs: only a comment the recipient typed answers, so a close note, a
-// decision's option reply and a comment written in an agent task answer
-// nothing; done issues close; and an old notification closes only when it
-// plainly asks its recipient nothing. It runs in a transaction that is rolled
-// back, since it reads every workspace's rows.
+// kyro_003 closes only what stored data proves: requests and decisions on a
+// done issue. No past comment is taken as an answer (a cloud-token comment is
+// stored like a typed one), and no old notification is judged a report from
+// its text, so every other open request stays open. It runs in a transaction
+// that is rolled back, since it reads every workspace's rows.
 func TestRequestCloseRulesMigration(t *testing.T) {
 	f := newRequestFixture(t)
 	ctx := context.Background()
@@ -102,6 +101,7 @@ func TestRequestCloseRulesMigration(t *testing.T) {
 	report := legacy(mention + " done. Logs: https://example.com/run?id=42 for the output.")
 	afterMention := legacy(mention + "\n\nCan you approve the release?")
 	fullWidth := legacy(mention + " 承認しますか？")
+	noQuestionMark := legacy(mention + " Please approve the release. Reply 1 or 2.")
 	namesNobody := legacy("Status: all green.")
 
 	tx, err := testPool.Begin(ctx)
@@ -127,10 +127,11 @@ func TestRequestCloseRulesMigration(t *testing.T) {
 		"sibling decision":             {"issue_decision", openDecision, "open"},
 		"sibling decision's request":   {"inbox_item", openDecisionRow, "open"},
 		"answered in an agent task":    {"inbox_item", agentRow, "open"},
-		"answered by a typed comment":  {"inbox_item", typedRow, "answered"},
+		"later member comment":         {"inbox_item", typedRow, "open"},
 		"decision on a done issue":     {"issue_decision", doneDecision, "withdrawn"},
 		"request on a done issue":      {"inbox_item", doneRow, "closed"},
-		"old report with a link query": {"inbox_item", report, "closed"},
+		"old report with a link query": {"inbox_item", report, "open"},
+		"old ask without a ?":          {"inbox_item", noQuestionMark, "open"},
 		"old question after a mention": {"inbox_item", afterMention, "open"},
 		"old question with ？":          {"inbox_item", fullWidth, "open"},
 		"old row that names no one":    {"inbox_item", namesNobody, "open"},
@@ -138,8 +139,5 @@ func TestRequestCloseRulesMigration(t *testing.T) {
 		if got, _ := state(c.table, c.id); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
-	}
-	if _, answer := state("inbox_item", typedRow); answer != "Approved" {
-		t.Errorf("typed answer = %q, want %q", answer, "Approved")
 	}
 }
