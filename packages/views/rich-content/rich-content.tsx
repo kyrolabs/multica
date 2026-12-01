@@ -221,8 +221,12 @@ function unfurlableEntityLink(
   return entity;
 }
 
+/** Member whose @mention chips render as "mentions you". Set by `highlightMemberId`. */
+const HighlightedMemberContext = createContext<string | undefined>(undefined);
+
 function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
   const slug = useWorkspaceSlug();
+  const highlightedMemberId = useContext(HighlightedMemberContext);
   const appOrigin = useAppOrigin();
   const attachmentLink = useOpenAttachmentLink();
   // Platform probe only: `openInNewTab` present means desktop, where native
@@ -267,7 +271,9 @@ function RichLink({ href, children }: { href?: string; children?: ReactNode }) {
       return <DocMentionLink docId={match[2]} label={childrenToLabel(children)} />;
     }
     // Member / agent / all mentions
-    return <span className="mention">{children}</span>;
+    const mentionsHighlighted =
+      !!highlightedMemberId && match?.[1] === "member" && match[2] === highlightedMemberId;
+    return <span className={cn("mention", mentionsHighlighted && "mention-you")}>{children}</span>;
   }
 
   // Regular link — open directly on click. A URL pointing back at this
@@ -601,10 +607,16 @@ export interface RichContentProps {
    */
   phase?: RichContentPhase;
   className?: string;
+  /** Member id whose @mention chips get the "mentions you" style (`.mention-you`). */
+  highlightMemberId?: string;
 }
 
 export const RichContent = memo(function RichContent(props: RichContentProps) {
-  return rendersAsPlainText(props.content) ? <PlainTextContent {...props} /> : <MarkdownContent {...props} />;
+  return (
+    <HighlightedMemberContext.Provider value={props.highlightMemberId}>
+      {rendersAsPlainText(props.content) ? <PlainTextContent {...props} /> : <MarkdownContent {...props} />}
+    </HighlightedMemberContext.Provider>
+  );
 });
 
 /** The wrapper both renderings share: density, phase and the readonly styles. */

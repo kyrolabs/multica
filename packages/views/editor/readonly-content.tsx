@@ -27,12 +27,15 @@ interface ReadonlyContentProps {
    * render busts the memo.
    */
   attachments?: Attachment[];
+  /** Member id whose @mention chips get the "mentions you" style. */
+  highlightMemberId?: string;
 }
 
 export const ReadonlyContent = memo(function ReadonlyContent({
   content,
   className,
   attachments,
+  highlightMemberId,
 }: ReadonlyContentProps) {
   return (
     <RichContent
@@ -41,6 +44,7 @@ export const ReadonlyContent = memo(function ReadonlyContent({
       density="document"
       phase="settled"
       className={className}
+      highlightMemberId={highlightMemberId}
     />
   );
 });
