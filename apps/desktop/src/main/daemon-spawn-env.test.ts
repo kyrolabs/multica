@@ -49,7 +49,7 @@ const USER_ENV = {
   NODE_OPTIONS: "--max-old-space-size=8192",
 };
 
-// fix-path's login-shell PATH: the user's entries, then what pnpm added.
+// The login-shell PATH (login-shell-path.ts): the user's entries, then what pnpm added.
 const DEV_PATH = [...userPath, ...scriptBins, resolve("/usr/local/bin")].join(delimiter);
 
 describe("daemonSpawnEnv", () => {

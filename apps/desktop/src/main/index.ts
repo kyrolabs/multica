@@ -12,7 +12,6 @@ import { homedir } from "os";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { electronApp, optimizer, is } from "@electron-toolkit/utils";
-import fixPath from "fix-path";
 import { createElectronBusyInstallPrompt, setupAutoUpdater } from "./updater";
 import { getEffectiveDialogLocale, setAppDialogLocale } from "./dialog-locale";
 import {
@@ -48,6 +47,7 @@ import {
 import { createBestEffortDevLog } from "./dev-log";
 import { ignoreBrokenStdio } from "./stdio-guard";
 import { appendMissingPathDirs } from "./path-fallback";
+import { readLoginShellPath } from "./login-shell-path";
 import {
   writeFreezeBreadcrumb,
   readFreezeBreadcrumb,
@@ -141,10 +141,11 @@ const BUNDLED_ICON_PATH = join(__dirname, "../../resources/icon.png").replace(
 // multica CLI can find agent binaries like claude/codex/opencode. Must run
 // before any child_process.spawn / execFile call in the main process —
 // ES module imports are hoisted, so this block executes before createMainWindow
-// or any daemon-manager spawn.
+// or any daemon-manager spawn. It blocks start-up, so it has a time limit.
 if (process.platform !== "win32") {
-  fixPath();
-  // Fallback: ensure common install locations are on PATH when fix-path came
+  const loginShellPath = readLoginShellPath(5_000);
+  if (loginShellPath) process.env.PATH = loginShellPath;
+  // Fallback: ensure common install locations are on PATH when the login shell came
   // up short (broken shell rc, non-interactive $SHELL, missing entries).
   // Append only missing dirs — never prepend. Prepending /usr/local/bin over
   // a recovered login PATH shadows nvm/fnm Node with a stale system binary

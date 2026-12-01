@@ -64,7 +64,7 @@ export function daemonSpawnEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // pnpm puts `node_modules/.bin` of the script's package and each ancestor, and
 // its own node-gyp shim, on PATH for the script. The login-shell PATH that
-// fix-path recovers keeps them, after the user's own entries.
+// login-shell-path.ts recovers keeps them, after the user's own entries.
 function withoutScriptBins(path: string, scriptDir: string): string {
   const scriptBins = new Set<string>();
   for (let dir = scriptDir; ; dir = dirname(dir)) {
