@@ -1621,6 +1621,21 @@ describe("IssueDetail (shared)", () => {
       expect(container.querySelector('header a[href="/test/inbox"]')).toBeNull();
     });
 
+    it("pins the Inbox request card above the scrolling timeline", async () => {
+      const queryClient = createTestQueryClient();
+      const { container } = render(
+        <I18nProvider locale="en" resources={TEST_RESOURCES}>
+          <QueryClientProvider client={queryClient}>
+            <IssueDetail issueId="issue-1" inbox={{ item: inboxItem, bar: () => null, card: <section aria-label="pinned question" /> }} />
+          </QueryClientProvider>
+        </I18nProvider>,
+      );
+      const card = await screen.findByRole("region", { name: "pinned question" });
+      expect(card.closest("[data-inbox-request-pin]")).not.toBeNull();
+      expect(card.closest(".overflow-y-auto")).toBeNull();
+      expect(container.querySelector(".overflow-y-auto")).not.toBeNull();
+    });
+
     it("leaves the issue page without either", async () => {
       renderIssueDetail();
 

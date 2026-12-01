@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
@@ -20,31 +20,30 @@ import { InboxSnoozeMenu } from "./inbox-snooze-menu";
 import { useInboxSnooze } from "./use-inbox-snooze";
 
 /**
- * "Needs your answer" above an issue opened from the Inbox, for the open
- * request the Inbox has selected: its full question, who asked and when. A
+ * "Needs your answer", pinned above an issue opened from the Inbox, for the
+ * open request the Inbox has selected: its question, who asked and when. A
  * mention's reply box posts in its thread (on the issue, for a mention in the
  * description) and is recorded as this request's answer; "Close without
  * answer" closes it and leaves a note there. Renders nothing once the request
  * is no longer open. A structured decision asked by that comment shows its
  * options as buttons, the asker's pick marked; choosing one posts it as the
- * reply.
+ * reply. `onDone` runs once the request is answered, closed or snoozed from
+ * the card, so the Inbox can open the next one.
  */
-export function InboxRequestCards({ wsId, item }: { wsId: string; item: InboxItem }) {
+export function InboxRequestCards({ wsId, item, onDone }: { wsId: string; item: InboxItem; onDone?: () => void }) {
   const { data = NO_ITEMS } = useQuery(inboxListOptions(wsId));
   // The live row, so the card leaves as soon as the request is answered or closed.
   const current = data.find((other) => other.id === item.id) ?? item;
   if (!current.issue_id || current.archived || !isOpenRequest(current)) return null;
   return (
-    <div className="mb-6">
-      {/* Keyed by request: a draft typed for one question never goes to another. */}
-      <InboxRequestCard key={current.id} item={current} issueId={current.issue_id} />
-    </div>
+    // Keyed by request: a draft typed for one question never goes to another.
+    <InboxRequestCard key={current.id} item={current} issueId={current.issue_id} onDone={onDone} />
   );
 }
 
 const NO_ITEMS: InboxItem[] = [];
 
-function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string }) {
+function InboxRequestCard({ item, issueId, onDone }: { item: InboxItem; issueId: string; onDone?: () => void }) {
   const { t } = useT("inbox");
   const timeAgo = useTimeAgo();
   const { getActorName } = useActorName();
@@ -71,6 +70,18 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
   const question = decision?.question ?? requestQuestion;
   const replyLabel = threadId ? t(($) => $.request.reply_placeholder) : t(($) => $.request.reply_issue_placeholder);
   const busy = createComment.isPending || closeRequest.isPending || answerDecision.isPending;
+  // Move on only from the request still on screen: once the reader has opened
+  // another row, an answer that lands late must not take them away from it.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const done = () => {
+    if (mounted.current) onDone?.();
+  };
 
   // One key per draft, so retrying a send that may have reached the server
   // returns the comment already written instead of posting it twice.
@@ -87,6 +98,7 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
         attempt.current = null;
         setReply("");
         void qc.invalidateQueries({ queryKey: inboxKeys.list(item.workspace_id) });
+        done();
       })
       .catch((err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.reply_failed)),
@@ -96,13 +108,17 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
     if (!decision || busy) return;
     answerDecision
       .mutateAsync({ issueId, decisionId: decision.id, option })
+      .then(done)
       .catch((err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.answer_failed)),
       );
   };
   const close = () =>
     closeRequest.mutateAsync(item.id).then(
-      () => toast.success(t(($) => $.request.closed)),
+      () => {
+        toast.success(t(($) => $.request.closed));
+        done();
+      },
       (err: unknown) => toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.close_failed)),
     );
 
@@ -121,8 +137,8 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
           <time dateTime={item.created_at}>{timeAgo(item.created_at)}</time>
         </span>
       </div>
-      {/* A long question scrolls inside the card rather than pushing the issue away. */}
-      <p className="mt-2 max-h-60 overflow-y-auto whitespace-pre-line text-body text-foreground">{question}</p>
+      {/* The card is pinned, so a long question scrolls inside it rather than taking the screen. */}
+      <p className="mt-2 max-h-32 overflow-y-auto whitespace-pre-line text-body text-foreground md:max-h-48">{question}</p>
       {decision && decision.options.length > 0 && (
         <div role="group" aria-label={t(($) => $.request.options)} className="mt-3 flex flex-wrap gap-2">
           {decision.options.map((option, index) => {
@@ -165,7 +181,10 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
         <InboxSnoozeMenu
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
-          onSnooze={(until) => snooze(item, until)}
+          onSnooze={(until) => {
+            snooze(item, until);
+            done();
+          }}
           trigger={
             <Button type="button" variant="ghost" size="sm" disabled={busy}>
               {t(($) => $.snooze.action)}
@@ -192,9 +211,9 @@ function InboxRequestCard({ item, issueId }: { item: InboxItem; issueId: string 
 }
 
 /**
- * What the request asks, as plain text, in full: the mention's comment as it
- * reads now (the row keeps the text it arrived with), the paragraphs of the
- * description that mention the viewer, or the app request's summary.
+ * What the request asks, as plain text: the question in the mention's comment
+ * as it reads now (the row keeps the text it arrived with) or in the issue
+ * description (`askedQuestion`), or the app request's summary.
  */
 function useRequestQuestion(item: InboxItem, issueId: string): string {
   const mention = item.type === "mentioned";
@@ -205,9 +224,46 @@ function useRequestQuestion(item: InboxItem, issueId: string): string {
   if (!mention) return stripMentionMarkdown(item.details?.summary || item.body || item.title).trim();
   if (commentId) {
     const comment = timeline?.find((entry) => entry.type === "comment" && entry.id === commentId);
-    return stripMentionMarkdown(comment?.content ?? item.body ?? "").trim();
+    return stripMentionMarkdown(askedQuestion(comment?.content ?? item.body ?? "", item.recipient_id)).trim();
   }
-  const description = issue?.description ?? "";
-  const paragraphs = description.split(/\n\s*\n/).filter((block) => block.includes(item.recipient_id));
-  return stripMentionMarkdown((paragraphs.length > 0 ? paragraphs.join("\n\n") : description) || item.body || "").trim();
+  return stripMentionMarkdown(askedQuestion(issue?.description || item.body || "", item.recipient_id)).trim();
+}
+
+const QUESTION_MARK = /\?(?=[\s"'*_)\]]|$)/;
+const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
+const MENTION_LINK = /\[[^\]]*\]\(mention:\/\/[^)]*\)/g;
+
+/**
+ * The asker's question in a comment or description, not the whole text: the
+ * paragraphs that ask something (a "?" ending a sentence, not one in a link)
+ * and name the recipient; failing that, those that ask something; failing
+ * that, those that name the recipient, with the next paragraph when one holds
+ * only the mention. A list right after a kept paragraph is kept with it, as
+ * the options of "Reply 1 or 2". Text with none of these is returned whole.
+ */
+export function askedQuestion(content: string, recipientId: string): string {
+  const paragraphs = content.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
+  if (paragraphs.length <= 1) return content.trim();
+  const asks = (block: string) => QUESTION_MARK.test(block);
+  const names = (block: string) => block.includes(recipientId);
+  const tiers = [(block: string) => asks(block) && names(block), asks, names];
+  let picked: number[] = [];
+  for (const tier of tiers) {
+    picked = paragraphs.flatMap((block, index) => (tier(block) ? [index] : []));
+    if (picked.length > 0) break;
+  }
+  if (picked.length === 0) return content.trim();
+  const keep = new Set<number>();
+  const take = (index: number) => {
+    keep.add(index);
+    for (let next = index + 1; next < paragraphs.length && paragraphs[next]!.split("\n").every((line) => LIST_LINE.test(line)); next++) {
+      keep.add(next);
+    }
+  };
+  for (const index of picked) {
+    take(index);
+    const onlyMention = paragraphs[index]!.replace(MENTION_LINK, "").trim() === "";
+    if (onlyMention && index + 1 < paragraphs.length) take(index + 1);
+  }
+  return [...keep].sort((a, b) => a - b).map((index) => paragraphs[index]).join("\n\n");
 }

@@ -1124,7 +1124,11 @@ export function InboxPage() {
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: isLiveTab ? (detailItem ?? undefined) : undefined,
     // The selected request's card: one per row, so two questions on an issue each open on their own.
-    card: isLiveTab && detailItem && isOpenRequest(detailItem) ? <InboxRequestCards wsId={wsId} item={detailItem} /> : undefined,
+    // Answering, closing or snoozing it there opens the next row, so the list is worked through one by one.
+    card:
+      isLiveTab && detailItem && isOpenRequest(detailItem) ? (
+        <InboxRequestCards wsId={wsId} item={detailItem} onDone={() => advanceSelectionPast(detailItem.id, listedItems)} />
+      ) : undefined,
     bar: (issueActions) =>
       isArchivedView && detailItem ? (
         <InboxArchivedBar

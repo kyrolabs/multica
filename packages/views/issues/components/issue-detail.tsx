@@ -1106,7 +1106,7 @@ export interface IssueDetailInboxHost {
   bar: (issueActions: ReactNode) => ReactNode;
   /** The open notification, so a cold load shows its identifier at once. */
   item?: InboxItem;
-  /** Shown above the issue: the open requests waiting for the viewer's answer. */
+  /** Pinned above the issue's scroll: the open request waiting for the viewer's answer. */
   card?: ReactNode;
 }
 
@@ -3913,6 +3913,20 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           }
         />
 
+        {/* The Inbox's open request, pinned above the timeline: the question and
+            its actions stay in view however far the issue opens scrolled. */}
+        {inbox?.card && (
+          <div
+            data-inbox-request-pin
+            className={cn(
+              READING_COLUMN,
+              "shrink-0 px-[var(--space-sm,0.75rem)] pt-[var(--space-sm,0.75rem)] md:px-[var(--space-xl,2rem)]",
+            )}
+          >
+            {inbox.card}
+          </div>
+        )}
+
         {/* scrollbar-gutter both-edges: with classic (space-taking) scrollbars —
             macOS with a mouse or "always show", Windows, Linux — the global
             `scrollbar-width: thin` carves ~11px off the right side only, so the
@@ -3951,7 +3965,6 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 : "animate-inbox-enter-prev"),
           )}
         >
-          {inbox?.card}
           <IssueDuplicateBanner
             issue={issue}
             onUnmark={() =>

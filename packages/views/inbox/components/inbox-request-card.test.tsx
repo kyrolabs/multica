@@ -11,7 +11,7 @@ import type { InboxItem, Issue, IssueDecision, TimelineEntry } from "@multica/co
 
 const DESCRIPTION = "Background on the launch.\n\n[@me](mention://member/me) can you pick the launch date?";
 import { getTestResources } from "../../test/i18n";
-import { InboxRequestCards } from "./inbox-request-card";
+import { askedQuestion, InboxRequestCards } from "./inbox-request-card";
 
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
@@ -41,24 +41,24 @@ function item(overrides: Partial<InboxItem>): InboxItem {
   };
 }
 
-function cardsTree(selected: InboxItem, qc: QueryClient) {
+function cardsTree(selected: InboxItem, qc: QueryClient, onDone?: () => void) {
   return (
     <I18nProvider locale="en" resources={getTestResources()}>
       <QueryClientProvider client={qc}>
         <WorkspaceSlugProvider slug="acme">
-          <InboxRequestCards wsId="ws" item={selected} />
+          <InboxRequestCards wsId="ws" item={selected} onDone={onDone} />
         </WorkspaceSlugProvider>
       </QueryClientProvider>
     </I18nProvider>
   );
 }
 
-function renderCards(items: InboxItem[], selected: InboxItem = items[0]!, timeline: TimelineEntry[] = []) {
+function renderCards(items: InboxItem[], selected: InboxItem = items[0]!, timeline: TimelineEntry[] = [], onDone?: () => void) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   qc.setQueryData(inboxListOptions("ws").queryKey, items);
   qc.setQueryData(issueTimelineOptions("issue-1").queryKey, timeline);
   qc.setQueryData(issueDetailOptions("ws", "issue-1").queryKey, { id: "issue-1", description: DESCRIPTION } as unknown as Issue);
-  return { ...render(cardsTree(selected, qc)), qc };
+  return { ...render(cardsTree(selected, qc, onDone)), qc };
 }
 
 beforeEach(() => setApiInstance(api as unknown as ApiClient));
@@ -74,6 +74,23 @@ describe("InboxRequestCards", () => {
     expect(screen.getByText("@S KYRO-57: approve the text?")).toBeInTheDocument();
     expect(screen.getByText(/Chief of Staff/)).toBeInTheDocument();
     expect(screen.queryByText("the other question")).toBeNull();
+  });
+
+  it("shows only the asker's question, not the report around it", () => {
+    const comment = [
+      "## What I did",
+      "Built the page and ran the checks. See https://example.com/page?tab=1 for the run.",
+      "[@S](mention://member/me) KYRO-57: start the paid campaign at 300 € a month? Reply 1 or 2.",
+      "1. Yes, start Monday (my pick)\n2. No, wait for the trial data",
+      "Report: 12 pages changed.",
+    ].join("\n\n");
+    renderCards([item({})], undefined, [
+      { type: "comment", id: "question-1", actor_type: "agent", actor_id: "agent-1", created_at: "", content: comment } as TimelineEntry,
+    ]);
+    const text = screen.getByText(/start the paid campaign/).textContent ?? "";
+    expect(text).toContain("1. Yes, start Monday");
+    expect(text).not.toContain("What I did");
+    expect(text).not.toContain("Report: 12 pages");
   });
 
   it("shows the whole comment, as it reads now, past a long introduction", () => {
@@ -163,10 +180,24 @@ describe("InboxRequestCards", () => {
     expect(screen.getByLabelText("Reply in the thread")).toBeInTheDocument();
   });
 
-  it("closes the request without an answer", async () => {
-    renderCards([item({})]);
+  it("closes the request without an answer, then moves on", async () => {
+    const onDone = vi.fn();
+    renderCards([item({})], undefined, [], onDone);
     fireEvent.click(screen.getByRole("button", { name: "Close without answer" }));
     await waitFor(() => expect(api.closeInboxRequest).toHaveBeenCalledWith("req-1"));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  });
+
+  it("moves on after a sent reply, and stays on a failed one", async () => {
+    const onDone = vi.fn();
+    api.createComment.mockRejectedValueOnce(new Error("offline"));
+    renderCards([item({})], undefined, [], onDone);
+    fireEvent.change(screen.getByLabelText("Reply in the thread"), { target: { value: "Approve" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled());
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
   it("offers no reply box for an assignment, only snooze and close", () => {
@@ -179,5 +210,21 @@ describe("InboxRequestCards", () => {
   it("renders nothing once the request is no longer open", () => {
     const { container } = renderCards([item({ request_state: "closed" })]);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("askedQuestion", () => {
+  const me = "[@S](mention://member/me)";
+  it("keeps a one-paragraph text whole", () => {
+    expect(askedQuestion(`${me} approve the text?`, "me")).toBe(`${me} approve the text?`);
+  });
+  it("takes the next paragraph when the one naming the recipient is only the mention", () => {
+    expect(askedQuestion(`Intro.\n\n${me}\n\nShip it today\n\nDetails.`, "me")).toBe(`${me}\n\nShip it today`);
+  });
+  it("ignores a ? inside a link", () => {
+    expect(askedQuestion(`See https://x.test/a?b=1 now.\n\n${me} the text is final.`, "me")).toBe(`${me} the text is final.`);
+  });
+  it("returns text that names no one and asks nothing whole", () => {
+    expect(askedQuestion("One.\n\nTwo.", "me")).toBe("One.\n\nTwo.");
   });
 });

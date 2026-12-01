@@ -373,6 +373,21 @@ describe("InboxPage", () => {
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
   });
 
+  it("opens the next open request once the card answers, closes or snoozes the open one", () => {
+    reset();
+    layout.width = PHONE;
+    searchParams = new URLSearchParams("issue=ask-1");
+    listData.active = [
+      item({ id: "ask-1", issue_id: "issue-1", type: "mentioned", request_state: "open", created_at: "2026-11-15T08:02:00Z", details: { comment_id: "q1" } }),
+      item({ id: "ask-2", issue_id: "issue-2", type: "mentioned", request_state: "open", created_at: "2026-11-15T08:01:00Z", details: { comment_id: "q2" } }),
+    ];
+    render(<InboxPage />);
+    const host = issueDetailProps.at(-1)?.inbox as { card?: { props: { onDone?: () => void } } };
+    expect(host.card?.props.onDone).toBeTypeOf("function");
+    act(() => host.card!.props.onDone!());
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining("issue=ask-2"));
+  });
+
   it("keeps the selected landing when opening the phone inbox auto-marks the issue read", () => {
     reset();
     layout.width = PHONE;
