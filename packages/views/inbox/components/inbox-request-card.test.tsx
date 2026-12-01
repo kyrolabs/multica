@@ -244,6 +244,10 @@ describe("askedQuestion", () => {
     const pat = "[@Pat](mention://member/pat)";
     expect(askedQuestion(`${pat} When will the tests finish?\n\n${me} Please approve the release.`, "me")).toBe(`${me} Please approve the release.`);
   });
+  it("keeps the question written above a mention that stands on its own line, with its options", () => {
+    const text = `KYRO-186: plan the switch? Reply "1" or "2".\n\n${me}\n\n1. Yes (my pick)\n2. No\n\nChecklist: KYRO-186.`;
+    expect(askedQuestion(text, "me")).toBe(`KYRO-186: plan the switch? Reply "1" or "2".\n\n${me}\n\n1. Yes (my pick)\n2. No`);
+  });
   it("takes a question ending in ？", () => {
     expect(askedQuestion(`Report.\n\n${me} 承認しますか？\n\nDetails.`, "me")).toBe(`${me} 承認しますか？`);
   });

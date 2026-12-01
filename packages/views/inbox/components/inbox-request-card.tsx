@@ -225,10 +225,11 @@ const MENTION_LINK = /\[[^\]]*\]\(mention:\/\/[^)]*\)/g;
 /**
  * The asker's question in a comment or description, not the whole text. The
  * recipient's own ask comes first: the paragraphs that name them and ask
- * something (a "?" ending a sentence, not one in a link, or "？"); else the
- * paragraph right after a mention of them that stands on its own line; else
- * the paragraphs that name them. Only text that names them nowhere falls back
- * to the paragraphs that ask something. A list right after a kept paragraph is
+ * something (a "?" ending a sentence, not one in a link, or "？"). Else, around
+ * a mention of them that stands on its own line: that mention, the paragraph
+ * before it when it asks something, and the paragraph after it. Else the
+ * paragraphs that name them. Only text that names them nowhere falls back to
+ * the paragraphs that ask something. A list right after a kept paragraph is
  * kept with it, as the options of "Reply 1 or 2". Text that matches none of
  * these is returned whole.
  */
@@ -238,23 +239,20 @@ export function askedQuestion(content: string, recipientId: string): string {
   const asks = (block: string) => QUESTION_MARK.test(block);
   const names = (block: string) => block.includes(`mention://member/${recipientId})`);
   const onlyMention = (block: string) => block.replace(MENTION_LINK, "").replace(/[\s:,.-]/g, "") === "";
-  const afterOwnMention = (index: number) => index > 0 && names(paragraphs[index - 1]!) && onlyMention(paragraphs[index - 1]!);
-  const tiers: Array<(block: string, index: number) => boolean> = [
-    (block) => names(block) && !onlyMention(block) && asks(block),
-    (_, index) => afterOwnMention(index),
-    (block) => names(block) && !onlyMention(block),
-    (block) => !paragraphs.some(names) && asks(block),
-  ];
-  let picked: number[] = [];
-  for (const tier of tiers) {
-    picked = paragraphs.flatMap((block, index) => (tier(block, index) ? [index] : []));
-    if (picked.length > 0) break;
+  const indexes = (test: (block: string) => boolean) => paragraphs.flatMap((block, index) => (test(block) ? [index] : []));
+  let picked = indexes((block) => names(block) && !onlyMention(block) && asks(block));
+  if (picked.length === 0) {
+    picked = indexes((block) => names(block) && onlyMention(block)).flatMap((index) => [
+      ...(index > 0 && asks(paragraphs[index - 1]!) ? [index - 1] : []),
+      index,
+      ...(index + 1 < paragraphs.length ? [index + 1] : []),
+    ]);
   }
+  if (picked.length === 0) picked = indexes((block) => names(block) && !onlyMention(block));
+  if (picked.length === 0 && !paragraphs.some(names)) picked = indexes(asks);
   if (picked.length === 0) return content.trim();
   const keep = new Set<number>();
   for (const index of picked) {
-    // The standalone mention reads with the question it introduces.
-    if (afterOwnMention(index)) keep.add(index - 1);
     keep.add(index);
     for (let next = index + 1; next < paragraphs.length && paragraphs[next]!.split("\n").every((line) => LIST_LINE.test(line)); next++) {
       keep.add(next);
