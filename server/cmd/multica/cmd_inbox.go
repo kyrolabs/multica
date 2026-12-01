@@ -98,8 +98,20 @@ var inboxUnsnoozeCmd = &cobra.Command{
 	RunE:  runInboxUnsnooze,
 }
 
+var inboxAnswerCmd = &cobra.Command{
+	Use:   "answer [<id>...] --answer <quote or link>",
+	Short: "Mark open requests answered where the answer was given outside Multica",
+	Long: "Mark open requests (direct questions, structured decisions) answered when the answer was given outside Multica, for example in a chat. --answer quotes the answer or links to it; it is shown as the request's answer. Give notification ids, or --issue to answer every open request on that issue.\n\n" +
+		"A comment by the recipient on the issue already answers their requests there; use this only for an answer given elsewhere.\n\n" +
+		inboxAccessNote,
+	RunE: runInboxAnswer,
+}
+
 func init() {
-	inboxCmd.AddCommand(inboxListCmd, inboxCountCmd, inboxReadCmd, inboxUnreadCmd, inboxArchiveCmd, inboxUnarchiveCmd, inboxSnoozeCmd, inboxUnsnoozeCmd)
+	inboxCmd.AddCommand(inboxListCmd, inboxCountCmd, inboxReadCmd, inboxUnreadCmd, inboxArchiveCmd, inboxUnarchiveCmd, inboxSnoozeCmd, inboxUnsnoozeCmd, inboxAnswerCmd)
+	inboxAnswerCmd.Flags().String("answer", "", "Quote of the answer, or a link to it (required)")
+	inboxAnswerCmd.Flags().String("issue", "", "Answer every open request on this issue (issue key or UUID)")
+	registerInboxOutputFlag(inboxAnswerCmd)
 	registerInboxListFlags(inboxListCmd)
 	registerInboxReadFlags(inboxReadCmd)
 	registerInboxArchiveFlags(inboxArchiveCmd)
@@ -876,4 +888,68 @@ func parseInboxTime(value string, now time.Time, back bool) (time.Time, error) {
 		t = time.Date(y, m, d, inboxMorningHour, 0, 0, 0, now.Location())
 	}
 	return t, nil
+}
+
+func runInboxAnswer(cmd *cobra.Command, args []string) error {
+	answer, _ := cmd.Flags().GetString("answer")
+	if strings.TrimSpace(answer) == "" {
+		return fmt.Errorf("--answer is required: quote the answer or link to it")
+	}
+	ref, _ := cmd.Flags().GetString("issue")
+	if (ref == "") == (len(args) == 0) {
+		return fmt.Errorf("give notification ids or --issue, not both")
+	}
+	if ref != "" {
+		client, err := newAPIClient(cmd)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := cli.APIContext(cmd.Context())
+		ids, err := openRequestIDsOnIssue(ctx, client, ref)
+		cancel()
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return fmt.Errorf("no open request on %s", ref)
+		}
+		args = ids
+	}
+	return runInboxItemWrites(cmd, args, inboxWriteResult{Action: "answer"}, "answered", postInboxItem("answer-elsewhere", map[string]string{"answer": answer}))
+}
+
+// openRequestIDsOnIssue reads every page of the caller's open requests and
+// returns the ids of those on the issue.
+func openRequestIDsOnIssue(ctx context.Context, client *cli.APIClient, ref string) ([]string, error) {
+	issue, err := resolveIssueRef(ctx, client, ref)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	cursor := ""
+	for {
+		path := "/api/inbox/requests"
+		if cursor != "" {
+			path += "?cursor=" + url.QueryEscape(cursor)
+		}
+		var page struct {
+			Items []struct {
+				ID      string  `json:"id"`
+				IssueID *string `json:"issue_id"`
+			} `json:"items"`
+			NextCursor *string `json:"next_cursor"`
+		}
+		if err := client.GetJSON(ctx, path, &page); err != nil {
+			return nil, fmt.Errorf("list open requests: %w", err)
+		}
+		for _, it := range page.Items {
+			if it.IssueID != nil && strings.EqualFold(*it.IssueID, issue.ID) {
+				ids = append(ids, it.ID)
+			}
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			return ids, nil
+		}
+		cursor = *page.NextCursor
+	}
 }

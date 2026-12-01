@@ -5,11 +5,10 @@
 -- index idx_inbox_active_by_issue.
 
 -- name: AnswerInboxRequests :many
--- A comment by the recipient answers their open mention requests on the issue
--- that sit in the same thread. A mention in the issue description has no
--- thread: only AnswerInboxRequest, the reply from its card, answers it.
--- The request of a structured decision is answered only by a reply to that
--- decision's comment (AnswerInboxRequestsForComments), not by the thread.
+-- Any comment by the recipient on the issue answers their open mention
+-- requests there, in any thread or none, a mention in the description
+-- included. The request of a structured decision is answered with its
+-- decision, in the comment's own transaction (answerDecisionsForComment).
 UPDATE inbox_item i SET request_state = 'answered',
        request_answer = sqlc.arg('answer')::text,
        request_closed_at = now()
@@ -18,9 +17,6 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.issue_id = sqlc.arg('issue_id')
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
-  AND NULLIF(i.details->>'comment_id', '') IS NOT NULL
-  AND comment_thread_root_id(NULLIF(i.details->>'comment_id', '')::uuid)
-      = comment_thread_root_id(sqlc.arg('comment_id')::uuid)
   AND NOT EXISTS (SELECT 1 FROM issue_decision d
                   WHERE d.workspace_id = i.workspace_id
                     AND d.recipient_id = i.recipient_id
@@ -70,6 +66,31 @@ WHERE iss.id = i.issue_id
        OR iss.assignee_type IS DISTINCT FROM 'member'
        OR iss.assignee_id IS DISTINCT FROM i.recipient_id)
 RETURNING i.id, i.recipient_id;
+
+-- name: CloseInboxIssueRequests :many
+-- An issue that reached a terminal status leaves nothing to answer on it: its
+-- open mention requests close, structured decisions included (their decision
+-- is withdrawn by WithdrawIssueDecisionsOnClosedIssue).
+UPDATE inbox_item i SET request_state = 'closed', request_closed_at = now()
+FROM issue iss
+WHERE iss.id = i.issue_id
+  AND i.workspace_id = sqlc.arg('workspace_id')
+  AND i.issue_id = sqlc.arg('issue_id')
+  AND i.archived = false
+  AND i.type = 'mentioned' AND i.request_state = 'open'
+  AND iss.status = ANY(sqlc.arg('terminal_status_keys')::text[])
+RETURNING i.id, i.recipient_id;
+
+-- name: AnswerInboxRequestElsewhere :one
+-- The recipient answered one open mention request outside Multica (in a
+-- chat, by mail); answer records where or what, as a quote or a link.
+UPDATE inbox_item SET request_state = 'answered',
+       request_answer = sqlc.arg('answer')::text,
+       request_closed_at = now()
+WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
+  AND recipient_type = 'member' AND recipient_id = sqlc.arg('recipient_id')
+  AND type = 'mentioned' AND request_state = 'open'
+RETURNING *;
 
 -- name: CloseAppRequestInbox :many
 -- A decided, withdrawn or expired app request leaves nothing to answer.

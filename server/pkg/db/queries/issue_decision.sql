@@ -49,24 +49,6 @@ WHERE id = sqlc.arg('id') AND workspace_id = sqlc.arg('workspace_id')
   AND recipient_id = sqlc.arg('recipient_id') AND state = 'open'
 RETURNING *;
 
--- name: NearestIssueDecisionForReply :one
--- The question a reply by recipient_id answers: the decision asked of them
--- whose comment is the reply's nearest ancestor, in any state. A reply under
--- a follow-up question belongs to the follow-up, not to the question above
--- it, even once the follow-up is answered.
-WITH RECURSIVE ancestors AS (
-    SELECT c.parent_id AS id, 1 AS depth FROM comment c
-    WHERE c.id = sqlc.arg('comment_id')::uuid AND c.workspace_id = sqlc.arg('workspace_id')
-    UNION ALL
-    SELECT c.parent_id, a.depth + 1 FROM comment c JOIN ancestors a ON c.id = a.id
-    WHERE c.parent_id IS NOT NULL AND a.depth < 256
-)
-SELECT d.* FROM issue_decision d
-JOIN ancestors a ON a.id = d.comment_id
-WHERE d.workspace_id = sqlc.arg('workspace_id') AND d.recipient_id = sqlc.arg('recipient_id')
-ORDER BY a.depth ASC
-LIMIT 1;
-
 -- name: AnswerInboxRequestsForComments :many
 -- The recipient's open request for the decision a reply just answered.
 UPDATE inbox_item SET request_state = 'answered',
@@ -125,3 +107,23 @@ LIMIT 1;
 UPDATE issue_decision SET state = 'withdrawn', closed_at = now()
 WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment_id') AND state = 'open'
 RETURNING *;
+
+-- name: LockOpenIssueDecisionsForRecipient :many
+-- The recipient's open decisions on an issue, locked, oldest first: a comment
+-- of theirs on the issue answers each of them (answerDecisionsForComment).
+SELECT * FROM issue_decision
+WHERE workspace_id = sqlc.arg('workspace_id') AND issue_id = sqlc.arg('issue_id')
+  AND recipient_id = sqlc.arg('recipient_id') AND state = 'open'
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: WithdrawIssueDecisionsOnClosedIssue :many
+-- The issue reached a terminal status: its open decisions are withdrawn, as
+-- their requests close (CloseInboxIssueRequests).
+UPDATE issue_decision d SET state = 'withdrawn', closed_at = now()
+FROM issue iss
+WHERE iss.id = d.issue_id
+  AND d.workspace_id = sqlc.arg('workspace_id') AND d.issue_id = sqlc.arg('issue_id')
+  AND d.state = 'open'
+  AND iss.status = ANY(sqlc.arg('terminal_status_keys')::text[])
+RETURNING d.id;

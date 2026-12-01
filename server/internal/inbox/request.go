@@ -39,15 +39,14 @@ func OwnRow(item db.InboxItem) bool {
 	return item.RequestState.Valid && (item.RequestState.String == RequestOpen || item.RequestState.String == RequestAnswered)
 }
 
-// Answer marks the author's open mention requests in commentID's thread as
-// answered by it. Later comments, an agent's thanks included, do not reopen
-// them: only a new request is open.
-func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, authorID, commentID pgtype.UUID, content string) error {
+// Answer marks the author's open mention requests on the issue as answered
+// by their comment, wherever it sits on the issue. Later comments, an agent's
+// thanks included, do not reopen them: only a new request is open.
+func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, authorID pgtype.UUID, content string) error {
 	rows, err := queries.AnswerInboxRequests(ctx, db.AnswerInboxRequestsParams{
 		WorkspaceID: workspaceID,
 		RecipientID: authorID,
 		IssueID:     issueID,
-		CommentID:   commentID,
 		Answer:      answerText(content),
 	})
 	if err != nil {
@@ -79,6 +78,27 @@ func CloseThread(ctx context.Context, queries *db.Queries, pub Publisher, worksp
 // terminalStatusKeys.
 func CloseAssignments(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID pgtype.UUID, terminalStatusKeys []string) error {
 	rows, err := queries.CloseInboxAssignmentRequests(ctx, db.CloseInboxAssignmentRequestsParams{
+		WorkspaceID: workspaceID, IssueID: issueID, TerminalStatusKeys: terminalStatusKeys,
+	})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		publishRequestChanged(pub, workspaceID, r.RecipientID, r.ID)
+	}
+	return nil
+}
+
+// CloseIssue closes the open mention requests of an issue that reached one of
+// terminalStatusKeys, and withdraws its open structured decisions first: a
+// decision is always written before its request.
+func CloseIssue(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID pgtype.UUID, terminalStatusKeys []string) error {
+	if _, err := queries.WithdrawIssueDecisionsOnClosedIssue(ctx, db.WithdrawIssueDecisionsOnClosedIssueParams{
+		WorkspaceID: workspaceID, IssueID: issueID, TerminalStatusKeys: terminalStatusKeys,
+	}); err != nil {
+		return err
+	}
+	rows, err := queries.CloseInboxIssueRequests(ctx, db.CloseInboxIssueRequestsParams{
 		WorkspaceID: workspaceID, IssueID: issueID, TerminalStatusKeys: terminalStatusKeys,
 	})
 	if err != nil {

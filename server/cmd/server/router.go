@@ -2906,6 +2906,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/{id}/unsnooze", h.UnsnoozeInboxItem)
 				// "Close without answer" on an open request.
 				r.Post("/{id}/close-request", h.CloseInboxRequest)
+				// The recipient answered elsewhere (chat, mail): a quote or link.
+				r.Post("/{id}/answer-elsewhere", h.AnswerInboxRequestElsewhere)
 				r.Delete("/{id}", h.DeleteInboxItem)
 			})
 

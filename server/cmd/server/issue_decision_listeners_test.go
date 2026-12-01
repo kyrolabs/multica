@@ -160,3 +160,25 @@ func TestIssueDecision_AnotherMembersMentionKeepsTheThreadRule(t *testing.T) {
 		t.Fatalf("the other member's reply moved the decision to %q", got)
 	}
 }
+
+// A done issue withdraws its open decision and closes the decision's request.
+func TestIssueDecision_DoneIssueWithdrawsTheDecision(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "decision-done-issue@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	agentID := uuid.NewString()
+
+	question := insertRequestComment(t, bus, issueID, "agent", agentID, "", mentionOf(stephane)+" Decision: Ship it?")
+	decision := insertDecision(t, issueID, question, "agent", agentID, stephane)
+	if _, err := testPool.Exec(context.Background(), `UPDATE issue SET status = 'done' WHERE id = $1`, issueID); err != nil {
+		t.Fatal(err)
+	}
+	publishIssueUpdate(bus, issueID, "done", testUserID, map[string]any{"status_changed": true})
+	if got, row := decisionStateOf(t, decision), requestStateFor(t, stephane, question); got != "withdrawn" || row != "closed" {
+		t.Fatalf("after done: decision=%q request=%q, want withdrawn and closed", got, row)
+	}
+}

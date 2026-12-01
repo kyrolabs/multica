@@ -23,6 +23,11 @@ import (
 // so the answer rule does not take the note for an answer.
 const InboxCloseNotePayloadKey = "inbox_close_note"
 
+// InboxDecisionActionPayloadKey marks the comment:created event of a comment
+// a decision action posted (an option, a close note, a question): it settles
+// only its own decision, so the answer rule leaves other requests open.
+const InboxDecisionActionPayloadKey = "inbox_decision_action"
+
 // closedWithoutAnswerNote is the reply "Close without answer" leaves in a
 // mention's thread, so whoever asked knows no answer is coming.
 const closedWithoutAnswerNote = "Closed without an answer."
@@ -137,6 +142,85 @@ func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, 
 		"item_id":      uuidToString(item.ID),
 	})
 	return item, true
+}
+
+// AnswerInboxRequestElsewhereRequest records where the recipient answered.
+type AnswerInboxRequestElsewhereRequest struct {
+	// Answer quotes the answer or links to it, for example the chat message.
+	Answer string `json:"answer"`
+}
+
+// AnswerInboxRequestElsewhere marks one of the caller's open mention requests
+// answered when the answer was given outside Multica (a chat, a mail). An
+// agent may call it only in a run its owner triggered (requireInboxOwnerAccess),
+// which is where an answer given in chat arrives. A structured decision is
+// answered in free text with the same answer.
+func (h *Handler) AnswerInboxRequestElsewhere(w http.ResponseWriter, r *http.Request) {
+	prev, ok := h.loadInboxItemForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	var req AnswerInboxRequestElsewhereRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	answer := inbox.AnswerText(req.Answer)
+	if answer == "" {
+		writeError(w, http.StatusBadRequest, "answer is required: quote the answer or link to it")
+		return
+	}
+	userID := requestUserID(r)
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer request")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	// Issue, then decision, then request: the order every request write takes.
+	if prev.IssueID.Valid {
+		if _, err := qtx.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{ID: prev.IssueID, WorkspaceID: prev.WorkspaceID}); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to answer request")
+			return
+		}
+	}
+	if err := lockDecisionOfRequest(r.Context(), qtx, prev); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer request")
+		return
+	}
+	item, err := qtx.AnswerInboxRequestElsewhere(r.Context(), db.AnswerInboxRequestElsewhereParams{
+		ID: prev.ID, WorkspaceID: prev.WorkspaceID, RecipientID: parseUUID(userID), Answer: answer,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusConflict, "not an open request")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer request")
+		return
+	}
+	if d, isDecision, err := decisionOfRequest(r.Context(), qtx, item); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer request")
+		return
+	} else if isDecision && d.State == "open" {
+		if _, err := qtx.AnswerIssueDecision(r.Context(), db.AnswerIssueDecisionParams{
+			ID: d.ID, WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, Answer: answer,
+		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to answer request")
+			return
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer request")
+		return
+	}
+	logAgentInboxWrite(r, "answer_elsewhere", "item_id", uuidToString(item.ID))
+	h.publish(protocol.EventInboxRequestChanged, uuidToString(item.WorkspaceID), "member", userID, map[string]any{
+		"recipient_id": userID,
+		"item_id":      uuidToString(item.ID),
+	})
+	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
 }
 
 // inboxRequestForReply checks that a comment about to be posted may answer the

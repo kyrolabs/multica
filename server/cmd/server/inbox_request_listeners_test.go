@@ -74,7 +74,9 @@ func requestRows(t *testing.T, issueID, recipientID string) (open, answered, clo
 
 func mentionOf(id string) string { return "[@S](mention://member/" + id + ")" }
 
-func TestInboxRequest_ReplyInThreadAnswersAndThanksDoesNotReopen(t *testing.T) {
+// Any comment of the recipient on the issue answers their open requests there,
+// in the thread or not, and a later "Thanks" does not reopen them.
+func TestInboxRequest_AnyCommentOfHisAnswersAndThanksDoesNotReopen(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
 	email := "request-reply@multica.ai"
@@ -90,16 +92,17 @@ func TestInboxRequest_ReplyInThreadAnswersAndThanksDoesNotReopen(t *testing.T) {
 		t.Fatalf("open requests after the mention = %d, want 1", open)
 	}
 
-	// A comment of his outside the thread does not answer it.
-	insertRequestComment(t, bus, issueID, "member", stephane, "", "unrelated note")
+	// Someone else's comment answers nothing.
+	insertRequestComment(t, bus, issueID, "member", testUserID, "", "a note from someone else")
 	if open, _, _, _ := requestRows(t, issueID, stephane); open != 1 {
-		t.Fatalf("a comment outside the thread closed the request")
+		t.Fatalf("another member's comment closed the request")
 	}
 
-	insertRequestComment(t, bus, issueID, "member", stephane, question, "Approved")
+	// His comment outside the thread answers it.
+	insertRequestComment(t, bus, issueID, "member", stephane, "", "Approved")
 	open, answered, _, answer := requestRows(t, issueID, stephane)
 	if open != 0 || answered != 1 || answer != "Approved" {
-		t.Fatalf("after his reply: open=%d answered=%d answer=%q", open, answered, answer)
+		t.Fatalf("after his comment: open=%d answered=%d answer=%q", open, answered, answer)
 	}
 
 	insertRequestComment(t, bus, issueID, "member", testUserID, question, "Thanks")
@@ -140,6 +143,38 @@ func TestInboxRequest_ResolvedThreadCloses(t *testing.T) {
 	})
 	if open, _, closed, _ := requestRows(t, issueID, stephane); open != 0 || closed != 1 {
 		t.Fatalf("after resolve: open=%d closed=%d", open, closed)
+	}
+}
+
+// A done or cancelled issue closes its open mention requests; another
+// status leaves them open.
+func TestInboxRequest_ClosedIssueClosesMentionRequests(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-closed-issue@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+
+	for _, tc := range []struct {
+		status             string
+		wantOpen, wantShut int
+	}{
+		{status: "in_review", wantOpen: 1},
+		{status: "done", wantShut: 1},
+		{status: "cancelled", wantShut: 1},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			issueID := createTestIssue(t, testWorkspaceID, testUserID)
+			t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+			insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" ship it?")
+			if _, err := testPool.Exec(context.Background(), `UPDATE issue SET status = $2 WHERE id = $1`, issueID, tc.status); err != nil {
+				t.Fatal(err)
+			}
+			publishIssueUpdate(bus, issueID, tc.status, testUserID, map[string]any{"status_changed": true})
+			if open, _, closed, _ := requestRows(t, issueID, stephane); open != tc.wantOpen || closed != tc.wantShut {
+				t.Fatalf("open=%d closed=%d, want %d/%d", open, closed, tc.wantOpen, tc.wantShut)
+			}
+		})
 	}
 }
 
@@ -201,9 +236,10 @@ func publishIssueUpdate(bus *events.Bus, issueID, status, assigneeID string, fla
 	})
 }
 
-// The note "Close without answer" leaves answers no other request in its
-// thread, and a plain comment never answers a mention made in the description.
-func TestInboxRequest_CloseNoteAndPlainCommentAnswerNothing(t *testing.T) {
+// The note "Close without answer" leaves answers no other request, and a
+// plain comment of the recipient then answers every one, a mention made in
+// the description included.
+func TestInboxRequest_CloseNoteAnswersNothingAndPlainCommentAnswersAll(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
 	email := "request-closenote@multica.ai"
@@ -238,9 +274,12 @@ func TestInboxRequest_CloseNoteAndPlainCommentAnswerNothing(t *testing.T) {
 			handler.InboxCloseNotePayloadKey: true,
 		},
 	})
-	insertRequestComment(t, bus, issueID, "member", stephane, "", "a plain comment on the issue")
 	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 3 || answered != 0 {
-		t.Fatalf("open=%d answered=%d, want all 3 still open", open, answered)
+		t.Fatalf("after the close note: open=%d answered=%d, want all 3 still open", open, answered)
+	}
+	insertRequestComment(t, bus, issueID, "member", stephane, "", "a plain comment on the issue")
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 0 || answered != 3 {
+		t.Fatalf("after his plain comment: open=%d answered=%d, want 0/3", open, answered)
 	}
 }
 

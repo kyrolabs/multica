@@ -470,21 +470,59 @@ func TestReplyUnderTheQuestionAnswersTheDecision(t *testing.T) {
 	}
 }
 
-// A follow-up asked under a question owns the replies under it: answering
-// the follow-up, then replying again under it, leaves the first question open.
-func TestReplyUnderAFollowUpAnswersOnlyTheFollowUp(t *testing.T) {
+// A comment of the recipient anywhere on the issue answers every open
+// decision asked of them there, in free text, with its request.
+func TestCommentOfTheRecipientAnswersEveryOpenDecision(t *testing.T) {
 	f := newDecisionFixture(t)
 	_, first := f.ask(t, map[string]any{"question": "First?"})
 	_, follow := f.ask(t, map[string]any{"question": "Follow-up?", "parent_id": first.CommentID})
-	firstRow := f.mentionRow(t, first)
-	f.reply(t, testUserID, map[string]any{"content": "Follow-up: yes", "parent_id": follow.CommentID}).Want(http.StatusCreated)
-	if a, b := func() string { s, _ := decisionState(t, first.ID); return s }(), func() string { s, _ := decisionState(t, follow.ID); return s }(); a != "open" || b != "answered" {
-		t.Fatalf("first=%q follow-up=%q, want open and answered", a, b)
+	firstRow, followRow := f.mentionRow(t, first), f.mentionRow(t, follow)
+	f.reply(t, testUserID, map[string]any{"content": "Both: yes"}).Want(http.StatusCreated)
+	for _, d := range []IssueDecisionResponse{first, follow} {
+		if state, option := decisionState(t, d.ID); state != "answered" || option != nil {
+			t.Fatalf("decision %q = %q option=%v, want answered in free text", d.Question, state, option)
+		}
 	}
-	f.reply(t, testUserID, map[string]any{"content": "and one more note", "parent_id": follow.CommentID}).Want(http.StatusCreated)
-	if s, _ := decisionState(t, first.ID); s != "open" || requestState(t, firstRow) != "open" {
-		t.Fatalf("a second reply under the answered follow-up moved the first question: decision=%q request=%q", s, requestState(t, firstRow))
+	if a, b := requestState(t, firstRow), requestState(t, followRow); a != "answered" || b != "answered" {
+		t.Fatalf("requests: first=%q follow-up=%q, want both answered", a, b)
 	}
+}
+
+// Another member's comment answers nothing.
+func TestCommentOfAnotherMemberAnswersNoDecision(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Ship?"})
+	row := f.mentionRow(t, d)
+	f.reply(t, f.askerID, map[string]any{"content": "any news?"}).Want(http.StatusCreated)
+	if s, _ := decisionState(t, d.ID); s != "open" || requestState(t, row) != "open" {
+		t.Fatalf("after another member's comment: decision=%q request=%q, want both open", s, requestState(t, row))
+	}
+}
+
+// Answered elsewhere: the recipient's request and its decision are answered
+// with the quote, an empty answer is refused, and a second call finds nothing open.
+func TestAnswerInboxRequestElsewhere(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Ship?", "options": []string{"Yes", "No"}})
+	row := f.mentionRow(t, d)
+	call := func(body any) *testutil.Response {
+		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/inbox/"+row+"/answer-elsewhere", body),
+			"X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID)
+		return testutil.Call(t, inboxWorkspaceHandler(testHandler.AnswerInboxRequestElsewhere), withURLParam(req, "id", row))
+	}
+	call(map[string]any{"answer": "   "}).Want(http.StatusBadRequest)
+	call(map[string]any{"answer": `In chat: "yes, ship it"`}).Want(http.StatusOK)
+	if s := requestState(t, row); s != "answered" {
+		t.Fatalf("request = %q, want answered", s)
+	}
+	var answer string
+	if err := testPool.QueryRow(context.Background(), `SELECT request_answer FROM inbox_item WHERE id = $1`, row).Scan(&answer); err != nil || answer != `In chat: "yes, ship it"` {
+		t.Fatalf("request answer = %q (%v)", answer, err)
+	}
+	if s, option := decisionState(t, d.ID); s != "answered" || option != nil {
+		t.Fatalf("decision = %q option=%v, want answered in free text", s, option)
+	}
+	call(map[string]any{"answer": "again"}).Want(http.StatusConflict)
 }
 
 // A machine credential that resolves to the recipient settles no decision on

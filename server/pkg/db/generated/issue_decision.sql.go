@@ -523,52 +523,56 @@ func (q *Queries) LockIssueDecisionForComment(ctx context.Context, arg LockIssue
 	return items, nil
 }
 
-const nearestIssueDecisionForReply = `-- name: NearestIssueDecisionForReply :one
-WITH RECURSIVE ancestors AS (
-    SELECT c.parent_id AS id, 1 AS depth FROM comment c
-    WHERE c.id = $3::uuid AND c.workspace_id = $1
-    UNION ALL
-    SELECT c.parent_id, a.depth + 1 FROM comment c JOIN ancestors a ON c.id = a.id
-    WHERE c.parent_id IS NOT NULL AND a.depth < 256
-)
-SELECT d.id, d.workspace_id, d.issue_id, d.comment_id, d.asker_type, d.asker_id, d.recipient_id, d.question, d.options, d.pick, d.state, d.answer_option, d.answer, d.created_at, d.closed_at FROM issue_decision d
-JOIN ancestors a ON a.id = d.comment_id
-WHERE d.workspace_id = $1 AND d.recipient_id = $2
-ORDER BY a.depth ASC
-LIMIT 1
+const lockOpenIssueDecisionsForRecipient = `-- name: LockOpenIssueDecisionsForRecipient :many
+SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at FROM issue_decision
+WHERE workspace_id = $1 AND issue_id = $2
+  AND recipient_id = $3 AND state = 'open'
+ORDER BY created_at, id
+FOR UPDATE
 `
 
-type NearestIssueDecisionForReplyParams struct {
+type LockOpenIssueDecisionsForRecipientParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
 	RecipientID pgtype.UUID `json:"recipient_id"`
-	CommentID   pgtype.UUID `json:"comment_id"`
 }
 
-// The question a reply by recipient_id answers: the decision asked of them
-// whose comment is the reply's nearest ancestor, in any state. A reply under
-// a follow-up question belongs to the follow-up, not to the question above
-// it, even once the follow-up is answered.
-func (q *Queries) NearestIssueDecisionForReply(ctx context.Context, arg NearestIssueDecisionForReplyParams) (IssueDecision, error) {
-	row := q.db.QueryRow(ctx, nearestIssueDecisionForReply, arg.WorkspaceID, arg.RecipientID, arg.CommentID)
-	var i IssueDecision
-	err := row.Scan(
-		&i.ID,
-		&i.WorkspaceID,
-		&i.IssueID,
-		&i.CommentID,
-		&i.AskerType,
-		&i.AskerID,
-		&i.RecipientID,
-		&i.Question,
-		&i.Options,
-		&i.Pick,
-		&i.State,
-		&i.AnswerOption,
-		&i.Answer,
-		&i.CreatedAt,
-		&i.ClosedAt,
-	)
-	return i, err
+// The recipient's open decisions on an issue, locked, oldest first: a comment
+// of theirs on the issue answers each of them (answerDecisionsForComment).
+func (q *Queries) LockOpenIssueDecisionsForRecipient(ctx context.Context, arg LockOpenIssueDecisionsForRecipientParams) ([]IssueDecision, error) {
+	rows, err := q.db.Query(ctx, lockOpenIssueDecisionsForRecipient, arg.WorkspaceID, arg.IssueID, arg.RecipientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IssueDecision{}
+	for rows.Next() {
+		var i IssueDecision
+		if err := rows.Scan(
+			&i.ID,
+			&i.WorkspaceID,
+			&i.IssueID,
+			&i.CommentID,
+			&i.AskerType,
+			&i.AskerID,
+			&i.RecipientID,
+			&i.Question,
+			&i.Options,
+			&i.Pick,
+			&i.State,
+			&i.AnswerOption,
+			&i.Answer,
+			&i.CreatedAt,
+			&i.ClosedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const withdrawIssueDecision = `-- name: WithdrawIssueDecision :one
@@ -655,6 +659,44 @@ func (q *Queries) WithdrawIssueDecisionsForComment(ctx context.Context, arg With
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const withdrawIssueDecisionsOnClosedIssue = `-- name: WithdrawIssueDecisionsOnClosedIssue :many
+UPDATE issue_decision d SET state = 'withdrawn', closed_at = now()
+FROM issue iss
+WHERE iss.id = d.issue_id
+  AND d.workspace_id = $1 AND d.issue_id = $2
+  AND d.state = 'open'
+  AND iss.status = ANY($3::text[])
+RETURNING d.id
+`
+
+type WithdrawIssueDecisionsOnClosedIssueParams struct {
+	WorkspaceID        pgtype.UUID `json:"workspace_id"`
+	IssueID            pgtype.UUID `json:"issue_id"`
+	TerminalStatusKeys []string    `json:"terminal_status_keys"`
+}
+
+// The issue reached a terminal status: its open decisions are withdrawn, as
+// their requests close (CloseInboxIssueRequests).
+func (q *Queries) WithdrawIssueDecisionsOnClosedIssue(ctx context.Context, arg WithdrawIssueDecisionsOnClosedIssueParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, withdrawIssueDecisionsOnClosedIssue, arg.WorkspaceID, arg.IssueID, arg.TerminalStatusKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

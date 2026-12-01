@@ -100,7 +100,7 @@ func decisionRecipientOf(r *http.Request) string {
 
 // afterCommentWrite is CreateComment's in-transaction step after the comment
 // row: the inbox request answer, the caller's hook, if any, then the
-// structured decision the reply answers. Every write that settles a decision
+// structured decisions the comment answers. Every write that settles a decision
 // commits with the comment that settles it. settled collects the inbox
 // requests answered here, for their events after commit.
 func afterCommentWrite(r *http.Request, q *db.Queries, c db.Comment, item *db.InboxItem, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
@@ -114,39 +114,46 @@ func afterCommentWrite(r *http.Request, q *db.Queries, c db.Comment, item *db.In
 		return err
 	}
 	if hook, ok := r.Context().Value(commentWriteHookKey{}).(commentWriteHook); ok {
-		if err := hook(r.Context(), q, c); err != nil {
-			return err
-		}
+		// A decision action's comment (an option, a close note, a question)
+		// settles only its own decision, through the hook.
+		return hook(r.Context(), q, c)
 	}
-	return answerDecisionForReply(r, q, c, content, settled)
+	return answerDecisionsForComment(r, q, c, content, settled)
 }
 
-// answerDecisionForReply answers, in free text, the open decision a member's
-// reply sits under: the nearest question asked of them above it
-// (NearestIssueDecisionForReply). A reply under a question already answered,
-// declined or withdrawn settles nothing, and neither does a machine
-// credential that resolves to the member, nor any agent.
-func answerDecisionForReply(r *http.Request, q *db.Queries, c db.Comment, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
-	if c.AuthorType != "member" || !c.ParentID.Valid || isMachineCredentialActor(r) {
+// isDecisionActionComment reports whether the comment being written is posted
+// by a decision action (ask, answer, decline) rather than typed by its author.
+func isDecisionActionComment(r *http.Request) bool {
+	_, ok := r.Context().Value(commentWriteHookKey{}).(commentWriteHook)
+	return ok
+}
+
+// answerDecisionsForComment answers, in free text, every open decision asked
+// of a member on the issue they comment on, wherever the comment sits, as a
+// comment of theirs answers their mention requests there. A machine
+// credential that resolves to the member, and any agent, settle nothing.
+func answerDecisionsForComment(r *http.Request, q *db.Queries, c db.Comment, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
+	if c.AuthorType != "member" || isMachineCredentialActor(r) {
 		return nil
 	}
-	d, err := q.NearestIssueDecisionForReply(r.Context(), db.NearestIssueDecisionForReplyParams{
-		WorkspaceID: c.WorkspaceID, CommentID: c.ID, RecipientID: c.AuthorID,
+	open, err := q.LockOpenIssueDecisionsForRecipient(r.Context(), db.LockOpenIssueDecisionsForRecipientParams{
+		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID,
 	})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && d.State != "open") {
-		return nil
-	}
-	if err != nil {
+	if err != nil || len(open) == 0 {
 		return err
 	}
 	answer := inbox.AnswerText(content)
-	if _, err := q.AnswerIssueDecision(r.Context(), db.AnswerIssueDecisionParams{
-		ID: d.ID, WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, Answer: answer,
-	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
+	commentIDs := make([]string, 0, len(open))
+	for _, d := range open {
+		if _, err := q.AnswerIssueDecision(r.Context(), db.AnswerIssueDecisionParams{
+			ID: d.ID, WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, Answer: answer,
+		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		commentIDs = append(commentIDs, uuidToString(d.CommentID))
 	}
 	rows, err := q.AnswerInboxRequestsForComments(r.Context(), db.AnswerInboxRequestsForCommentsParams{
-		WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, CommentIds: []string{uuidToString(d.CommentID)}, Answer: answer,
+		WorkspaceID: c.WorkspaceID, RecipientID: c.AuthorID, CommentIds: commentIDs, Answer: answer,
 	})
 	*settled = rows
 	return err
