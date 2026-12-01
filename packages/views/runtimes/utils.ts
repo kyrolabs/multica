@@ -213,8 +213,9 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 // Moonshot, Zhipu and xAI do not bill cache writes separately (cached input
 // is just discounted on subsequent reads), so cacheWrite mirrors input there.
 // OpenAI historically did the same, but its GPT-5.6+ generation bills cache
-// writes at 1.25× input (cache reads generally get the 90% cached-input
-// discount; GPT-6.1 Sol and Terra get 95%), so those rows carry a distinct cacheWrite.
+// writes at 1.25× input, so those rows carry a distinct cacheWrite.
+// Cache reads generally get a 90% discount. GPT-6.2 Sol, GPT-6.1 Sol, and
+// GPT-6.1 Terra get 95%.
 //
 // The resolver matches exact keys after stripping a trailing date snapshot
 // (see `resolvePricing` below). It deliberately does NOT do startsWith
@@ -226,7 +227,7 @@ export function hasTokenFigure(usage: Pick<TaskUsageSummary, "tokens" | "credits
 //
 // Provider-qualified keys: a model id that is NOT vendor-prefixed
 // (`claude-*`, `gpt-*`, `o3*`/`o4*`, `glm-*`, `deepseek-*`, `kimi-*`,
-// `grok-*`) and is
+// `grok-*`, `minimax-*`) and is
 // not the provider name itself can collide across providers — more than one
 // provider may report the same generic id like `auto`. Such generic ids MUST be keyed as
 // `${provider}/${model}` (e.g. `cursor/auto`). `resolvePricing` tries the
@@ -286,8 +287,10 @@ const MODEL_PRICING: Record<
   //    = 1.25x input (see the header note above). Mirror
   //    server/internal/metrics/pricing.go.
   "gpt-6-astra":        { input: 10,   output: 50,   cacheRead: 1.00,  cacheWrite: 12.50 },
-  // GPT-6.1 Sol and Terra's cached input is 0.05x input; GPT-6 Sol's is 0.1x.
+  // GPT-6.2 Sol, GPT-6.1 Sol, and GPT-6.1 Terra cache reads cost 0.05x input.
+  // GPT-6 Sol cache reads cost 0.1x input.
   "gpt-6.1-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
+  "gpt-6.2-sol":        { input: 2,    output: 10,   cacheRead: 0.10,  cacheWrite: 2.50 },
   "gpt-6.1-terra":      { input: 1,    output: 5,    cacheRead: 0.05,  cacheWrite: 1.25 },
   "gpt-6-sol":          { input: 2,    output: 10,   cacheRead: 0.20,  cacheWrite: 2.50 },
   "gpt-6-luna":         { input: 0.10, output: 0.50, cacheRead: 0.01,  cacheWrite: 0.125 },
@@ -382,6 +385,17 @@ const MODEL_PRICING: Record<
   "deepseek-chat":               { input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite: 0.30 },
   "deepseek-reasoner":           { input: 0.30, output: 1.20, cacheRead: 0.006, cacheWrite: 0.30 },
   "deepseek-v4-pro":    { input: 1.74, output: 3.48, cacheRead: 0.0145, cacheWrite: 1.74 },
+
+  // -- MiniMax (platform.minimax.io/docs/pricing/overview). M3 uses the
+  //    standard tier: rollups aggregate requests, so >512K inputs cannot be
+  //    identified and long requests may be underestimated. Cache writes mirror
+  //    input for M3 and M3.1-Flash. MiniMax reports mixed-case ids
+  //    (`MiniMax-M3`); `canonicalCandidates` lowercases `minimax-*`.
+  //    Mirror pricing.go. --
+  "minimax-m3":             { input: 0.30, output: 1.20, cacheRead: 0.06,  cacheWrite: 0.30 },
+  "minimax-m3.1-flash":     { input: 0.15, output: 0.60, cacheRead: 0.015, cacheWrite: 0.15 },
+  "minimax-m2.7":           { input: 0.30, output: 1.20, cacheRead: 0.06,  cacheWrite: 0.375 },
+  "minimax-m2.7-highspeed": { input: 0.60, output: 2.40, cacheRead: 0.06,  cacheWrite: 0.375 },
 
   // -- Moonshot Kimi (kimi.com/resources/kimi-k2-6-pricing).
   //    Only K2.6 is on the official price sheet today; earlier K2 variants
@@ -816,6 +830,10 @@ function canonicalCandidates(model: string): string[] {
   // semantic, so we leave `gpt-5.4` etc. alone.
   const canonAnthropic = (s: string) =>
     s.startsWith("claude-") ? s.replace(/\./g, "-") : s;
+  // MiniMax reports `MiniMax-M3`; the backend lowercases every id before
+  // matching, so lowercase this family to price the same rows.
+  const canonMinimax = (s: string) =>
+    /^minimax-/i.test(s) ? s.toLowerCase() : s;
   // Amazon Bedrock prefixes Anthropic ids with a region family (`us.`, `eu.`,
   // `apac.`, `global.`) and the vendor (`anthropic.`), and appends the
   // inference-profile version to snapshot ids (`...-20250929-v1:0`). A Bedrock
@@ -867,6 +885,7 @@ function canonicalCandidates(model: string): string[] {
   push(stripDate(bedrock));
   push(canonGemini(noTag));
   push(canonGemini(stripDate(noTag)));
+  push(canonMinimax(noTag));
   canonicalCandidatesCache.set(model, out);
   return out;
 }
