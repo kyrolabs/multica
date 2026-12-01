@@ -128,16 +128,17 @@ func isDecisionActionComment(r *http.Request) bool {
 	return ok
 }
 
-// answerDecisionsForComment answers, in free text, every open decision asked
-// of a member on the issue they comment on, wherever the comment sits, as a
-// comment of theirs answers their mention requests there. A machine
-// credential that resolves to the member, and any agent, settle nothing.
+// answerDecisionsForComment answers, in free text, the open decisions asked
+// of a member in the comments their comment replies to, as their reply
+// answers their mention requests there (comment_ancestor_ids). Their other
+// open decisions on the issue stay open. A machine credential that resolves
+// to the member, and any agent, settle nothing.
 func answerDecisionsForComment(r *http.Request, q *db.Queries, c db.Comment, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
 	if c.AuthorType != "member" || isMachineCredentialActor(r) {
 		return nil
 	}
 	open, err := q.LockOpenIssueDecisionsForRecipient(r.Context(), db.LockOpenIssueDecisionsForRecipientParams{
-		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID, AskedBefore: c.CreatedAt,
+		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID, AskedBefore: c.CreatedAt, ReplyID: c.ID,
 	})
 	if err != nil || len(open) == 0 {
 		return err

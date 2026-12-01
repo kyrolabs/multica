@@ -470,21 +470,29 @@ func TestReplyUnderTheQuestionAnswersTheDecision(t *testing.T) {
 	}
 }
 
-// A comment of the recipient anywhere on the issue answers every open
-// decision asked of them there, in free text, with its request.
-func TestCommentOfTheRecipientAnswersEveryOpenDecision(t *testing.T) {
+// The recipient's reply answers, in free text, the open decisions asked in
+// the comments it replies to; a comment elsewhere on the issue answers none,
+// and a follow-up asked further down the thread stays open (KYRO-338).
+func TestReplyOfTheRecipientAnswersOnlyTheDecisionsItRepliesTo(t *testing.T) {
 	f := newDecisionFixture(t)
 	_, first := f.ask(t, map[string]any{"question": "First?"})
 	_, follow := f.ask(t, map[string]any{"question": "Follow-up?", "parent_id": first.CommentID})
 	firstRow, followRow := f.mentionRow(t, first), f.mentionRow(t, follow)
-	f.reply(t, testUserID, map[string]any{"content": "Both: yes"}).Want(http.StatusCreated)
-	for _, d := range []IssueDecisionResponse{first, follow} {
-		if state, option := decisionState(t, d.ID); state != "answered" || option != nil {
-			t.Fatalf("decision %q = %q option=%v, want answered in free text", d.Question, state, option)
-		}
+
+	f.reply(t, testUserID, map[string]any{"content": "a note on the issue"}).Want(http.StatusCreated)
+	if a, b := requestState(t, firstRow), requestState(t, followRow); a != "open" || b != "open" {
+		t.Fatalf("after a comment elsewhere: first=%q follow-up=%q, want both open", a, b)
 	}
-	if a, b := requestState(t, firstRow), requestState(t, followRow); a != "answered" || b != "answered" {
-		t.Fatalf("requests: first=%q follow-up=%q, want both answered", a, b)
+
+	f.reply(t, testUserID, map[string]any{"content": "Yes", "parent_id": first.CommentID}).Want(http.StatusCreated)
+	if state, option := decisionState(t, first.ID); state != "answered" || option != nil {
+		t.Fatalf("first decision = %q option=%v, want answered in free text", state, option)
+	}
+	if state, _ := decisionState(t, follow.ID); state != "open" || requestState(t, followRow) != "open" {
+		t.Fatalf("follow-up: decision=%q request=%q, want both open", state, requestState(t, followRow))
+	}
+	if s := requestState(t, firstRow); s != "answered" {
+		t.Fatalf("first request = %q, want answered", s)
 	}
 }
 
