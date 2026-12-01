@@ -377,6 +377,26 @@ func TestInboxRequest_TwoRequestsOneIssueHisReplyAnswersOnlyItsOwn(t *testing.T)
 	if got := state(pmu); got != "open" {
 		t.Fatalf("PMU request after his reply to the ticket question = %q, want open", got)
 	}
+
+	// A follow-up asked under the PMU question: his reply to the follow-up
+	// answers it alone, not the PMU question above it.
+	follow := insertRequestComment(t, bus, issueID, "member", testUserID, pmu, mentionOf(stephane)+" and from which date?")
+	insertRequestComment(t, bus, issueID, "member", stephane, follow, "Monday")
+	if got := state(follow); got != "answered" {
+		t.Fatalf("follow-up after his reply = %q, want answered", got)
+	}
+	if got := state(pmu); got != "open" {
+		t.Fatalf("PMU request after his reply to the follow-up = %q, want open", got)
+	}
+	// A second reply under the answered follow-up still stops there.
+	insertRequestComment(t, bus, issueID, "member", stephane, follow, "Monday at 9")
+	if got := state(pmu); got != "open" {
+		t.Fatalf("PMU request after a second reply to the follow-up = %q, want open", got)
+	}
+	insertRequestComment(t, bus, issueID, "member", stephane, pmu, "2")
+	if got := state(pmu); got != "answered" {
+		t.Fatalf("PMU request after his reply to it = %q, want answered", got)
+	}
 }
 
 // A mention in the description carries the paragraph that asks its

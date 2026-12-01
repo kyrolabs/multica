@@ -128,7 +128,7 @@ WHERE i.workspace_id = $2
   AND i.issue_id = $4
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
-  AND NULLIF(i.details->>'comment_id', '')::uuid = ANY(comment_ancestor_ids($5::uuid))
+  AND NULLIF(i.details->>'comment_id', '')::uuid = reply_request_comment_id($5::uuid, $3)
   AND NOT EXISTS (SELECT 1 FROM issue_decision d
                   WHERE d.workspace_id = i.workspace_id
                     AND d.recipient_id = i.recipient_id
@@ -154,13 +154,12 @@ type AnswerInboxRequestsRow struct {
 // or two at once, settles on the first answer. An open request is never
 // archived, so every lookup keeps archived = false and stays on the partial
 // index idx_inbox_active_by_issue.
-// A comment the recipient typed on the issue answers their open mention
-// requests whose comment it replies to, directly or further down that
-// comment's replies. Other open requests on the issue stay open: a comment
-// elsewhere on the issue, or a mention in the description, answers none
-// (the card's reply and "Close without answer" act on one request). The
-// request of a structured decision is answered with its decision, in the
-// comment's own transaction (answerDecisionsForComment).
+// A comment the recipient typed on the issue answers the one question it
+// replies to: the nearest comment above it that asks them something
+// (reply_request_comment_id), if that request is still open. Their other open
+// requests on the issue stay open, and a comment that replies to no question
+// answers none. The request of a structured decision is answered with its
+// decision, in the comment's own transaction (answerDecisionsForComment).
 func (q *Queries) AnswerInboxRequests(ctx context.Context, arg AnswerInboxRequestsParams) ([]AnswerInboxRequestsRow, error) {
 	rows, err := q.db.Query(ctx, answerInboxRequests,
 		arg.Answer,

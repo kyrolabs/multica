@@ -470,10 +470,11 @@ func TestReplyUnderTheQuestionAnswersTheDecision(t *testing.T) {
 	}
 }
 
-// The recipient's reply answers, in free text, the open decisions asked in
-// the comments it replies to; a comment elsewhere on the issue answers none,
-// and a follow-up asked further down the thread stays open (KYRO-338).
-func TestReplyOfTheRecipientAnswersOnlyTheDecisionsItRepliesTo(t *testing.T) {
+// The recipient's reply answers, in free text, only the nearest open
+// decision above it: a comment elsewhere answers none, a reply to a follow-up
+// asked under the first decision answers the follow-up alone, and a reply to
+// the first decision then answers it (KYRO-338).
+func TestReplyOfTheRecipientAnswersOnlyTheNearestDecision(t *testing.T) {
 	f := newDecisionFixture(t)
 	_, first := f.ask(t, map[string]any{"question": "First?"})
 	_, follow := f.ask(t, map[string]any{"question": "Follow-up?", "parent_id": first.CommentID})
@@ -484,15 +485,49 @@ func TestReplyOfTheRecipientAnswersOnlyTheDecisionsItRepliesTo(t *testing.T) {
 		t.Fatalf("after a comment elsewhere: first=%q follow-up=%q, want both open", a, b)
 	}
 
-	f.reply(t, testUserID, map[string]any{"content": "Yes", "parent_id": first.CommentID}).Want(http.StatusCreated)
-	if state, option := decisionState(t, first.ID); state != "answered" || option != nil {
-		t.Fatalf("first decision = %q option=%v, want answered in free text", state, option)
+	f.reply(t, testUserID, map[string]any{"content": "Yes", "parent_id": follow.CommentID}).Want(http.StatusCreated)
+	if state, option := decisionState(t, follow.ID); state != "answered" || option != nil || requestState(t, followRow) != "answered" {
+		t.Fatalf("follow-up = %q option=%v request=%q, want answered in free text", state, option, requestState(t, followRow))
 	}
-	if state, _ := decisionState(t, follow.ID); state != "open" || requestState(t, followRow) != "open" {
-		t.Fatalf("follow-up: decision=%q request=%q, want both open", state, requestState(t, followRow))
+	if state, _ := decisionState(t, first.ID); state != "open" || requestState(t, firstRow) != "open" {
+		t.Fatalf("first after the follow-up reply: decision=%q request=%q, want both open", state, requestState(t, firstRow))
 	}
-	if s := requestState(t, firstRow); s != "answered" {
-		t.Fatalf("first request = %q, want answered", s)
+
+	f.reply(t, testUserID, map[string]any{"content": "No", "parent_id": first.CommentID}).Want(http.StatusCreated)
+	if state, _ := decisionState(t, first.ID); state != "answered" || requestState(t, firstRow) != "answered" {
+		t.Fatalf("first after its reply: decision=%q request=%q, want both answered", state, requestState(t, firstRow))
+	}
+}
+
+// A reply sent from a mention request's card, placed under a decision higher
+// in the thread, answers the card's request only, not that decision.
+func TestCardReplyAnswersOnlyItsOwnRequest(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, top := f.ask(t, map[string]any{"question": "Top?"})
+	topRow := f.mentionRow(t, top)
+	question := dbfx.Insert(t, "comment", testutil.Cols{
+		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
+		"author_id": f.askerID, "content": "which date?", "type": "comment", "parent_id": top.CommentID,
+	})
+	card := f.row(t, "mentioned", "open", false, `{"mention_via":"member","comment_id":"`+question+`"}`)
+	answers, published := false, false
+	testHandler.Bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) {
+		p, _ := e.Payload.(map[string]any)
+		if c, ok := p["comment"].(CommentResponse); ok && c.IssueID == f.issueID && c.Content == "Monday" {
+			answers, _ = p[InboxAnswersPayloadKey].(bool)
+			published = true
+		}
+	})
+	f.reply(t, testUserID, map[string]any{"content": "Monday", "parent_id": top.CommentID, "inbox_request_id": card}).Want(http.StatusCreated)
+	// The card reply settled its request in its transaction: the listener answers nothing more.
+	if !published || answers {
+		t.Fatalf("card reply published=%v answers=%v, want published without answers", published, answers)
+	}
+	if s := requestState(t, card); s != "answered" {
+		t.Fatalf("card request = %q, want answered", s)
+	}
+	if state, _ := decisionState(t, top.ID); state != "open" || requestState(t, topRow) != "open" {
+		t.Fatalf("decision above the card reply: decision=%q request=%q, want both open", state, requestState(t, topRow))
 	}
 }
 

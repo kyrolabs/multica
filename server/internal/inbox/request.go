@@ -41,10 +41,11 @@ func OwnRow(item db.InboxItem) bool {
 	return item.RequestState.Valid && (item.RequestState.String == RequestOpen || item.RequestState.String == RequestAnswered)
 }
 
-// Answer marks as answered the author's open mention requests whose comment
-// their comment commentID replies to, directly or further down its replies.
-// Their other open requests on the issue stay open. Later comments, an
-// agent's thanks included, do not reopen an answered request.
+// Answer marks as answered the author's mention request on the one question
+// their comment commentID replies to: the nearest comment above it that asks
+// them something (reply_request_comment_id), when that request is open. Their
+// other open requests on the issue stay open. Later comments, an agent's
+// thanks included, do not reopen an answered request.
 func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, authorID, commentID pgtype.UUID, content string) error {
 	rows, err := queries.AnswerInboxRequests(ctx, db.AnswerInboxRequestsParams{
 		WorkspaceID: workspaceID,

@@ -118,7 +118,12 @@ func afterCommentWrite(r *http.Request, q *db.Queries, c db.Comment, item *db.In
 		// settles only its own decision, through the hook.
 		return hook(r.Context(), q, c)
 	}
-	return answerDecisionsForComment(r, q, c, content, settled)
+	// A reply sent from a request's card answers that request's question only.
+	var target pgtype.UUID
+	if item != nil {
+		target, _ = requestCommentID(*item)
+	}
+	return answerDecisionsForComment(r, q, c, target, content, settled)
 }
 
 // isDecisionActionComment reports whether the comment being written is posted
@@ -128,17 +133,18 @@ func isDecisionActionComment(r *http.Request) bool {
 	return ok
 }
 
-// answerDecisionsForComment answers, in free text, the open decisions asked
-// of a member in the comments their comment replies to, as their reply
-// answers their mention requests there (comment_ancestor_ids). Their other
-// open decisions on the issue stay open. A machine credential that resolves
-// to the member, and any agent, settle nothing.
-func answerDecisionsForComment(r *http.Request, q *db.Queries, c db.Comment, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
+// answerDecisionsForComment answers, in free text, the open decision asked of
+// a member in the one comment their comment answers: target, the question of
+// the card it was sent from, when valid, else the nearest question above it
+// (reply_request_comment_id), as for their mention requests. Their other open
+// decisions on the issue stay open. A machine credential that resolves to the
+// member, and any agent, settle nothing.
+func answerDecisionsForComment(r *http.Request, q *db.Queries, c db.Comment, target pgtype.UUID, content string, settled *[]db.AnswerInboxRequestsForCommentsRow) error {
 	if c.AuthorType != "member" || isMachineCredentialActor(r) {
 		return nil
 	}
 	open, err := q.LockOpenIssueDecisionsForRecipient(r.Context(), db.LockOpenIssueDecisionsForRecipientParams{
-		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID, AskedBefore: c.CreatedAt, ReplyID: c.ID,
+		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID, AskedBefore: c.CreatedAt, ReplyID: c.ID, TargetCommentID: target,
 	})
 	if err != nil || len(open) == 0 {
 		return err

@@ -5,13 +5,12 @@
 -- index idx_inbox_active_by_issue.
 
 -- name: AnswerInboxRequests :many
--- A comment the recipient typed on the issue answers their open mention
--- requests whose comment it replies to, directly or further down that
--- comment's replies. Other open requests on the issue stay open: a comment
--- elsewhere on the issue, or a mention in the description, answers none
--- (the card's reply and "Close without answer" act on one request). The
--- request of a structured decision is answered with its decision, in the
--- comment's own transaction (answerDecisionsForComment).
+-- A comment the recipient typed on the issue answers the one question it
+-- replies to: the nearest comment above it that asks them something
+-- (reply_request_comment_id), if that request is still open. Their other open
+-- requests on the issue stay open, and a comment that replies to no question
+-- answers none. The request of a structured decision is answered with its
+-- decision, in the comment's own transaction (answerDecisionsForComment).
 UPDATE inbox_item i SET request_state = 'answered',
        request_answer = sqlc.arg('answer')::text,
        request_closed_at = now()
@@ -20,7 +19,7 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.issue_id = sqlc.arg('issue_id')
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
-  AND NULLIF(i.details->>'comment_id', '')::uuid = ANY(comment_ancestor_ids(sqlc.arg('comment_id')::uuid))
+  AND NULLIF(i.details->>'comment_id', '')::uuid = reply_request_comment_id(sqlc.arg('comment_id')::uuid, sqlc.arg('recipient_id'))
   AND NOT EXISTS (SELECT 1 FROM issue_decision d
                   WHERE d.workspace_id = i.workspace_id
                     AND d.recipient_id = i.recipient_id
