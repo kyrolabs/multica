@@ -527,20 +527,28 @@ const lockOpenIssueDecisionsForRecipient = `-- name: LockOpenIssueDecisionsForRe
 SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_id, question, options, pick, state, answer_option, answer, created_at, closed_at FROM issue_decision
 WHERE workspace_id = $1 AND issue_id = $2
   AND recipient_id = $3 AND state = 'open'
+  AND created_at < $4::timestamptz
 ORDER BY created_at, id
 FOR UPDATE
 `
 
 type LockOpenIssueDecisionsForRecipientParams struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	IssueID     pgtype.UUID `json:"issue_id"`
-	RecipientID pgtype.UUID `json:"recipient_id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	IssueID     pgtype.UUID        `json:"issue_id"`
+	RecipientID pgtype.UUID        `json:"recipient_id"`
+	AskedBefore pgtype.Timestamptz `json:"asked_before"`
 }
 
-// The recipient's open decisions on an issue, locked, oldest first: a comment
-// of theirs on the issue answers each of them (answerDecisionsForComment).
+// The recipient's open decisions on an issue asked before their comment,
+// locked, oldest first: the comment answers each of them
+// (answerDecisionsForComment). One asked after it waits for a later answer.
 func (q *Queries) LockOpenIssueDecisionsForRecipient(ctx context.Context, arg LockOpenIssueDecisionsForRecipientParams) ([]IssueDecision, error) {
-	rows, err := q.db.Query(ctx, lockOpenIssueDecisionsForRecipient, arg.WorkspaceID, arg.IssueID, arg.RecipientID)
+	rows, err := q.db.Query(ctx, lockOpenIssueDecisionsForRecipient,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.RecipientID,
+		arg.AskedBefore,
+	)
 	if err != nil {
 		return nil, err
 	}

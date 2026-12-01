@@ -92,6 +92,7 @@ vi.mock("@multica/core/issues/stores/draft-store", () => ({
 }));
 
 vi.mock("@multica/core/inbox/queries", () => ({
+  inboxKeys: { list: (wsId: string) => ["inbox", wsId, "list"] },
   inboxListOptions: () => ({ queryKey: ["inbox", "workspace-1", "list"] }),
   archivedInboxPagesOptions: () => ({ queryKey: ["inbox", "workspace-1", "archived", "pages"] }),
   archivedInboxLookupOptions: () => ({ queryKey: ["inbox", "workspace-1", "archived", "lookup"] }),
@@ -373,19 +374,33 @@ describe("InboxPage", () => {
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
   });
 
-  it("opens the next open request once the card answers, closes or snoozes the open one", () => {
+  it("after the card settles a request, opens the next row the fresh list still holds open", () => {
     reset();
     layout.width = PHONE;
     searchParams = new URLSearchParams("issue=ask-1");
-    listData.active = [
-      item({ id: "ask-1", issue_id: "issue-1", type: "mentioned", request_state: "open", created_at: "2026-11-15T08:02:00Z", details: { comment_id: "q1" } }),
-      item({ id: "ask-2", issue_id: "issue-2", type: "mentioned", request_state: "open", created_at: "2026-11-15T08:01:00Z", details: { comment_id: "q2" } }),
-    ];
-    render(<InboxPage />);
-    const host = issueDetailProps.at(-1)?.inbox as { card?: { props: { onDone?: () => void } } };
-    expect(host.card?.props.onDone).toBeTypeOf("function");
-    act(() => host.card!.props.onDone!());
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining("issue=ask-2"));
+    const ask = (id: string, issueId: string, minute: number) =>
+      item({ id, issue_id: issueId, type: "mentioned", request_state: "open", created_at: `2026-11-15T08:0${minute}:00Z`, details: { comment_id: `q-${id}` } });
+    // Two questions on one issue, then one on another.
+    listData.active = [ask("ask-1", "issue-1", 3), ask("ask-2", "issue-1", 2), ask("ask-3", "issue-2", 1)];
+    const { rerender } = render(<InboxPage />);
+    const onDone = (issueDetailProps.at(-1)?.inbox as { card?: { props: { onDone?: () => void } } }).card?.props.onDone;
+    expect(onDone).toBeTypeOf("function");
+    // His reply answered both questions on issue-1.
+    queryClient.getQueryData.mockReturnValue([
+      { ...listData.active[0], request_state: "answered" },
+      { ...listData.active[1], request_state: "answered" },
+      listData.active[2],
+    ]);
+    act(() => onDone!());
+    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining("issue=ask-3"));
+
+    // A reader who already opened another row stays on it.
+    replace.mockClear();
+    searchParams = new URLSearchParams("issue=ask-3");
+    rerender(<InboxPage />);
+    act(() => onDone!());
+    expect(replace).not.toHaveBeenCalled();
+    queryClient.getQueryData.mockReset();
   });
 
   it("keeps the selected landing when opening the phone inbox auto-marks the issue read", () => {

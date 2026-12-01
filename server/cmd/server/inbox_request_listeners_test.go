@@ -13,12 +13,12 @@ import (
 func newInboxRequestBus(t *testing.T, queries *db.Queries) *events.Bus {
 	t.Helper()
 	bus := newNotificationBus(t, queries)
-	registerInboxRequestListeners(bus, queries)
+	registerInboxRequestListeners(bus, queries, testPool)
 	return bus
 }
 
 // insertRequestComment writes a comment and publishes it as the HTTP handler
-// does, returning its id.
+// does for one typed in person, returning its id.
 func insertRequestComment(t *testing.T, bus *events.Bus, issueID, authorType, authorID, parentID, content string) string {
 	t.Helper()
 	var id string
@@ -38,7 +38,8 @@ func insertRequestComment(t *testing.T, bus *events.Bus, issueID, authorType, au
 	}
 	bus.Publish(events.Event{
 		Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID, ActorType: authorType, ActorID: authorID,
-		Payload: map[string]any{"comment": resp, "issue_title": "request test", "issue_status": "todo"},
+		Payload: map[string]any{"comment": resp, "issue_title": "request test", "issue_status": "todo",
+			handler.InboxAnswersPayloadKey: authorType == "member"},
 	})
 	return id
 }
@@ -270,8 +271,7 @@ func TestInboxRequest_CloseNoteAnswersNothingAndPlainCommentAnswersAll(t *testin
 	bus.Publish(events.Event{
 		Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: stephane,
 		Payload: map[string]any{
-			"comment":                        handler.CommentResponse{ID: noteID, IssueID: issueID, AuthorType: "member", AuthorID: stephane, Content: "Closed without an answer.", ParentID: &question},
-			handler.InboxCloseNotePayloadKey: true,
+			"comment": handler.CommentResponse{ID: noteID, IssueID: issueID, AuthorType: "member", AuthorID: stephane, Content: "Closed without an answer.", ParentID: &question},
 		},
 	})
 	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 3 || answered != 0 {
@@ -280,6 +280,53 @@ func TestInboxRequest_CloseNoteAnswersNothingAndPlainCommentAnswersAll(t *testin
 	insertRequestComment(t, bus, issueID, "member", stephane, "", "a plain comment on the issue")
 	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 0 || answered != 3 {
 		t.Fatalf("after his plain comment: open=%d answered=%d, want 0/3", open, answered)
+	}
+}
+
+// A comment published without InboxAnswersPayloadKey (a machine credential,
+// a decision action) answers nothing, and a comment answers only the requests
+// raised before it, however late its event is handled.
+func TestInboxRequest_AnswersOnlyTypedCommentsAndEarlierRequests(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-order@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+
+	publish := func(id, content string, answers bool) {
+		bus.Publish(events.Event{
+			Type: protocol.EventCommentCreated, WorkspaceID: testWorkspaceID, ActorType: "member", ActorID: stephane,
+			Payload: map[string]any{
+				"comment":                      handler.CommentResponse{ID: id, IssueID: issueID, AuthorType: "member", AuthorID: stephane, Content: content, Type: "comment"},
+				handler.InboxAnswersPayloadKey: answers,
+			},
+		})
+	}
+	insert := func(content string) string {
+		var id string
+		if err := testPool.QueryRow(context.Background(), `
+			INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type)
+			VALUES ($1, $2, 'member', $3, $4, 'comment') RETURNING id`,
+			issueID, testWorkspaceID, stephane, content).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" first?")
+	publish(insert("from a cloud token"), "from a cloud token", false)
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 1 || answered != 0 {
+		t.Fatalf("an untyped comment answered: open=%d answered=%d", open, answered)
+	}
+
+	// His comment is written, then a newer question lands before its event is handled.
+	older := insert("Yes to the first")
+	insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" second?")
+	publish(older, "Yes to the first", true)
+	if open, answered, _, answer := requestRows(t, issueID, stephane); open != 1 || answered != 1 || answer != "Yes to the first" {
+		t.Fatalf("after the older comment: open=%d answered=%d answer=%q, want the newer request open", open, answered, answer)
 	}
 }
 

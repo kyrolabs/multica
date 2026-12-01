@@ -580,3 +580,34 @@ func TestResolvingTheThreadDeclinesOnlyForTheRecipient(t *testing.T) {
 		t.Fatalf("after the recipient's resolve: decision=%q request=%q, want declined and closed", s, requestState(t, rowID))
 	}
 }
+
+// Answered elsewhere for a whole issue: one call answers the open decision and
+// every open mention request of the caller there, a snoozed one included, and
+// leaves the assignment request to its own rule; a second call finds nothing.
+func TestAnswerIssueInboxRequestsElsewhere(t *testing.T) {
+	f := newDecisionFixture(t)
+	_, d := f.ask(t, map[string]any{"question": "Ship?", "options": []string{"Yes", "No"}})
+	decisionRow := f.mentionRow(t, d)
+	snoozed := f.row(t, "mentioned", "open", true, `{"mention_via":"member"}`)
+	dbfx.Exec(t, `UPDATE inbox_item SET snoozed_until = now() + interval '1 day' WHERE id = $1`, snoozed)
+	assignment := f.row(t, "issue_assigned", "open", true, `{}`)
+	call := func() *testutil.Response {
+		req := testutil.WithHeaders(testutil.JSONRequest(http.MethodPost, "/api/inbox/issues/"+f.issueID+"/answer-elsewhere", map[string]any{"answer": "In chat: yes"}),
+			"X-User-ID", testUserID, "X-Workspace-ID", f.workspaceID)
+		return testutil.Call(t, inboxWorkspaceHandler(testHandler.AnswerIssueInboxRequestsElsewhere), withURLParam(req, "issueId", f.issueID))
+	}
+	var out struct {
+		Count int `json:"count"`
+	}
+	call().Want(http.StatusOK).JSON(&out)
+	if out.Count != 2 {
+		t.Fatalf("count = %d, want 2", out.Count)
+	}
+	if s, _ := decisionState(t, d.ID); s != "answered" {
+		t.Fatalf("decision = %q, want answered", s)
+	}
+	if a, b, c := requestState(t, decisionRow), requestState(t, snoozed), requestState(t, assignment); a != "answered" || b != "answered" || c != "open" {
+		t.Fatalf("decision request=%q snoozed=%q assignment=%q, want answered/answered/open", a, b, c)
+	}
+	call().Want(http.StatusConflict)
+}

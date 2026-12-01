@@ -529,15 +529,7 @@ func TestParseInboxTime(t *testing.T) {
 // on the issue, and sends the quote; an empty --answer is refused.
 func TestInboxAnswerOnIssue(t *testing.T) {
 	requests := fakeInboxServer(t, map[string]func(http.ResponseWriter, *http.Request){
-		"GET /api/inbox/requests": func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("cursor") == "" {
-				_, _ = w.Write([]byte(`{"items":[{"id":"` + inboxItemA + `","issue_id":"` + inboxIssue1 + `"},{"id":"other","issue_id":"` + inboxIssue2 + `"}],"next_cursor":"c2"}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"items":[{"id":"` + inboxItemB + `","issue_id":"` + inboxIssue1 + `"}],"next_cursor":null}`))
-		},
-		"POST /api/inbox/" + inboxItemA + "/answer-elsewhere": reply(`{"issue_id":"` + inboxIssue1 + `"}`),
-		"POST /api/inbox/" + inboxItemB + "/answer-elsewhere": reply(`{"issue_id":"` + inboxIssue1 + `"}`),
+		"POST /api/inbox/issues/" + inboxIssue1 + "/answer-elsewhere": reply(`{"issue_id":"` + inboxIssue1 + `","count":2}`),
 	})
 	register := func(cmd *cobra.Command) {
 		cmd.Flags().String("answer", "", "")
@@ -547,7 +539,8 @@ func TestInboxAnswerOnIssue(t *testing.T) {
 	if _, err := runInboxCommand(t, register, runInboxAnswer, nil, map[string]string{"issue": inboxIssue1, "answer": " "}); err == nil {
 		t.Fatal("an empty --answer was accepted")
 	}
-	if _, err := runInboxCommand(t, register, runInboxAnswer, nil, map[string]string{"issue": inboxIssue1, "answer": `chat: "ship it"`, "output": "json"}); err != nil {
+	out, err := runInboxCommand(t, register, runInboxAnswer, nil, map[string]string{"issue": inboxIssue1, "answer": `chat: "ship it"`, "output": "json"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	var posts []string
@@ -556,8 +549,11 @@ func TestInboxAnswerOnIssue(t *testing.T) {
 			posts = append(posts, r.uri+" "+r.body)
 		}
 	}
-	want := `{"answer":"chat: \"ship it\""}`
-	if len(posts) != 2 || !strings.HasSuffix(posts[0], want) || !strings.Contains(posts[0], inboxItemA) || !strings.Contains(posts[1], inboxItemB) {
-		t.Fatalf("posts = %v, want both requests on the issue answered with the quote", posts)
+	// One call answers every open question on the issue, snoozed ones included.
+	if len(posts) != 1 || !strings.HasSuffix(posts[0], `{"answer":"chat: \"ship it\""}`) {
+		t.Fatalf("posts = %v, want one call for the issue with the quote", posts)
+	}
+	if !strings.Contains(out, `"count": 2`) {
+		t.Fatalf("output = %s, want the server's count", out)
 	}
 }

@@ -137,7 +137,7 @@ func answerDecisionsForComment(r *http.Request, q *db.Queries, c db.Comment, con
 		return nil
 	}
 	open, err := q.LockOpenIssueDecisionsForRecipient(r.Context(), db.LockOpenIssueDecisionsForRecipientParams{
-		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID,
+		WorkspaceID: c.WorkspaceID, IssueID: c.IssueID, RecipientID: c.AuthorID, AskedBefore: c.CreatedAt,
 	})
 	if err != nil || len(open) == 0 {
 		return err

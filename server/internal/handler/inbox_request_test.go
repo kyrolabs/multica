@@ -331,25 +331,37 @@ func TestReplyFromRequestCard(t *testing.T) {
 	})
 }
 
-// The close note is published marked, so the answer rule skips it.
-func TestCloseInboxRequestMarksItsNote(t *testing.T) {
-	f := newRequestFixture(t)
+// Only a comment the member typed in person is published as one that can
+// answer: not the close note, and not a comment posted with a machine
+// credential that resolves to the member, which also answers no decision.
+func TestOnlyATypedCommentCanAnswer(t *testing.T) {
+	f := newDecisionFixture(t)
 	question := dbfx.Insert(t, "comment", testutil.Cols{
 		"issue_id": f.issueID, "workspace_id": f.workspaceID, "author_type": "member",
 		"author_id": testUserID, "content": "approve?", "type": "comment",
 	})
 	id := f.row(t, "mentioned", "open", false, `{"mention_via":"member","comment_id":"`+question+`"}`)
-	var marked []bool
+	answers := map[string]bool{}
 	testHandler.Bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) {
 		p, _ := e.Payload.(map[string]any)
 		if c, ok := p["comment"].(CommentResponse); ok && c.IssueID == f.issueID {
-			note, _ := p[InboxCloseNotePayloadKey].(bool)
-			marked = append(marked, note)
+			a, _ := p[InboxAnswersPayloadKey].(bool)
+			answers[c.Content] = a
 		}
 	})
 	f.closeRequest(t, id).Want(http.StatusOK)
-	if len(marked) != 1 || !marked[0] {
-		t.Fatalf("close note events = %v, want one marked event", marked)
+	_, d := f.ask(t, map[string]any{"question": "Ship?"})
+	row := f.mentionRow(t, d)
+	f.reply(t, testUserID, map[string]any{"content": "from a cloud token"}, "X-Actor-Source", "cloud_pat").Want(http.StatusCreated)
+	if s, _ := decisionState(t, d.ID); s != "open" || requestState(t, row) != "open" {
+		t.Fatalf("after a machine-credential comment: decision=%q request=%q, want both open", s, requestState(t, row))
+	}
+	f.reply(t, testUserID, map[string]any{"content": "typed"}).Want(http.StatusCreated)
+	want := map[string]bool{closedWithoutAnswerNote: false, "from a cloud token": false, "typed": true}
+	for content, a := range want {
+		if got, ok := answers[content]; !ok || got != a {
+			t.Errorf("%q: answers=%v (published %v), want %v", content, got, ok, a)
+		}
 	}
 }
 

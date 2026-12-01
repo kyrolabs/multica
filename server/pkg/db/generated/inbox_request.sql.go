@@ -128,6 +128,7 @@ WHERE i.workspace_id = $2
   AND i.issue_id = $4
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
+  AND i.created_at < (SELECT c.created_at FROM comment c WHERE c.id = $5::uuid)
   AND NOT EXISTS (SELECT 1 FROM issue_decision d
                   WHERE d.workspace_id = i.workspace_id
                     AND d.recipient_id = i.recipient_id
@@ -140,6 +141,7 @@ type AnswerInboxRequestsParams struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	RecipientID pgtype.UUID `json:"recipient_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`
+	CommentID   pgtype.UUID `json:"comment_id"`
 }
 
 type AnswerInboxRequestsRow struct {
@@ -152,9 +154,10 @@ type AnswerInboxRequestsRow struct {
 // or two at once, settles on the first answer. An open request is never
 // archived, so every lookup keeps archived = false and stays on the partial
 // index idx_inbox_active_by_issue.
-// Any comment by the recipient on the issue answers their open mention
-// requests there, in any thread or none, a mention in the description
-// included. The request of a structured decision is answered with its
+// A comment the recipient typed on the issue answers their open mention
+// requests there raised before it, in any thread or none, a mention in the
+// description included; a request raised after it stays open, however late
+// this runs. The request of a structured decision is answered with its
 // decision, in the comment's own transaction (answerDecisionsForComment).
 func (q *Queries) AnswerInboxRequests(ctx context.Context, arg AnswerInboxRequestsParams) ([]AnswerInboxRequestsRow, error) {
 	rows, err := q.db.Query(ctx, answerInboxRequests,
@@ -162,6 +165,7 @@ func (q *Queries) AnswerInboxRequests(ctx context.Context, arg AnswerInboxReques
 		arg.WorkspaceID,
 		arg.RecipientID,
 		arg.IssueID,
+		arg.CommentID,
 	)
 	if err != nil {
 		return nil, err
@@ -174,6 +178,51 @@ func (q *Queries) AnswerInboxRequests(ctx context.Context, arg AnswerInboxReques
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const answerOpenInboxRequestsOnIssue = `-- name: AnswerOpenInboxRequestsOnIssue :many
+UPDATE inbox_item SET request_state = 'answered',
+       request_answer = $1::text,
+       request_closed_at = now()
+WHERE workspace_id = $2 AND issue_id = $3
+  AND recipient_type = 'member' AND recipient_id = $4
+  AND archived = false AND type = 'mentioned' AND request_state = 'open'
+RETURNING id
+`
+
+type AnswerOpenInboxRequestsOnIssueParams struct {
+	Answer      string      `json:"answer"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+}
+
+// The recipient answered outside Multica every open question on one issue
+// (multica inbox answer --issue): their open mention requests there, snoozed
+// ones included. Assignment and app requests close by their own rules.
+func (q *Queries) AnswerOpenInboxRequestsOnIssue(ctx context.Context, arg AnswerOpenInboxRequestsOnIssueParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, answerOpenInboxRequestsOnIssue,
+		arg.Answer,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.RecipientID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

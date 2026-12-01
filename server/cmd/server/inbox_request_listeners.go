@@ -20,23 +20,19 @@ import (
 // done or cancelled issue closes its mention requests, and an assignment
 // request closes once the issue is done, cancelled or reassigned.
 // App requests close in connectedapps when they stop pending.
-func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
+func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries, pool inbox.TxBeginner) {
 	bus.Subscribe(protocol.EventCommentCreated, func(e events.Event) {
 		payload, _ := e.Payload.(map[string]any)
 		c, ok := payload["comment"].(handler.CommentResponse)
 		if !ok || c.AuthorType != "member" {
 			return
 		}
-		// The note "Close without answer" leaves answers nothing.
-		if note, _ := payload[handler.InboxCloseNotePayloadKey].(bool); note {
-			return
-		}
-		// An option or close note of a decision settles only that decision.
-		if action, _ := payload[handler.InboxDecisionActionPayloadKey].(bool); action {
+		// Only a comment the member typed in person answers (InboxAnswersPayloadKey).
+		if answers, _ := payload[handler.InboxAnswersPayloadKey].(bool); !answers {
 			return
 		}
 		if err := inbox.Answer(context.Background(), queries, bus,
-			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.AuthorID), c.Content); err != nil {
+			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.AuthorID), parseUUID(c.ID), c.Content); err != nil {
 			slog.Error("inbox: answer requests failed", "comment_id", c.ID, "error", err)
 		}
 	})
@@ -77,7 +73,7 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries) {
 			slog.Error("inbox: close assignment requests failed", "issue_id", issue.ID, "error", err)
 		}
 		if statusChanged {
-			if err := inbox.CloseIssue(ctx, queries, bus, workspaceID, parseUUID(issue.ID), terminal); err != nil {
+			if err := inbox.CloseIssue(ctx, pool, queries, bus, workspaceID, parseUUID(issue.ID), terminal); err != nil {
 				slog.Error("inbox: close requests of a closed issue failed", "issue_id", issue.ID, "error", err)
 			}
 		}

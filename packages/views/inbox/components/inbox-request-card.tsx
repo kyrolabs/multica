@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Button } from "@multica/ui/components/ui/button";
@@ -27,8 +27,9 @@ import { useInboxSnooze } from "./use-inbox-snooze";
  * answer" closes it and leaves a note there. Renders nothing once the request
  * is no longer open. A structured decision asked by that comment shows its
  * options as buttons, the asker's pick marked; choosing one posts it as the
- * reply. `onDone` runs once the request is answered, closed or snoozed from
- * the card, so the Inbox can open the next one.
+ * reply. `onDone` runs once the server confirmed an answer, close or snooze
+ * from the card and the Inbox list was read again, so the Inbox can open the
+ * next row still waiting; a failed write keeps the question on screen.
  */
 export function InboxRequestCards({ wsId, item, onDone }: { wsId: string; item: InboxItem; onDone?: () => void }) {
   const { data = NO_ITEMS } = useQuery(inboxListOptions(wsId));
@@ -70,18 +71,8 @@ function InboxRequestCard({ item, issueId, onDone }: { item: InboxItem; issueId:
   const question = decision?.question ?? requestQuestion;
   const replyLabel = threadId ? t(($) => $.request.reply_placeholder) : t(($) => $.request.reply_issue_placeholder);
   const busy = createComment.isPending || closeRequest.isPending || answerDecision.isPending;
-  // Move on only from the request still on screen: once the reader has opened
-  // another row, an answer that lands late must not take them away from it.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const done = () => {
-    if (mounted.current) onDone?.();
-  };
+  // The page checks that the reader is still on this request before moving on.
+  const settle = () => qc.invalidateQueries({ queryKey: inboxKeys.list(item.workspace_id) }).then(() => onDone?.());
 
   // One key per draft, so retrying a send that may have reached the server
   // returns the comment already written instead of posting it twice.
@@ -97,8 +88,7 @@ function InboxRequestCard({ item, issueId, onDone }: { item: InboxItem; issueId:
       .then(() => {
         attempt.current = null;
         setReply("");
-        void qc.invalidateQueries({ queryKey: inboxKeys.list(item.workspace_id) });
-        done();
+        return settle();
       })
       .catch((err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.reply_failed)),
@@ -108,7 +98,7 @@ function InboxRequestCard({ item, issueId, onDone }: { item: InboxItem; issueId:
     if (!decision || busy) return;
     answerDecision
       .mutateAsync({ issueId, decisionId: decision.id, option })
-      .then(done)
+      .then(settle)
       .catch((err: unknown) =>
         toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.answer_failed)),
       );
@@ -117,7 +107,7 @@ function InboxRequestCard({ item, issueId, onDone }: { item: InboxItem; issueId:
     closeRequest.mutateAsync(item.id).then(
       () => {
         toast.success(t(($) => $.request.closed));
-        done();
+        return settle();
       },
       (err: unknown) => toast.error(err instanceof Error && err.message ? err.message : t(($) => $.request.close_failed)),
     );
@@ -182,8 +172,7 @@ function InboxRequestCard({ item, issueId, onDone }: { item: InboxItem; issueId:
           open={snoozeOpen}
           onOpenChange={setSnoozeOpen}
           onSnooze={(until) => {
-            snooze(item, until);
-            done();
+            void snooze(item, until).then((snoozed) => (snoozed ? settle() : undefined));
           }}
           trigger={
             <Button type="button" variant="ghost" size="sm" disabled={busy}>
@@ -229,41 +218,47 @@ function useRequestQuestion(item: InboxItem, issueId: string): string {
   return stripMentionMarkdown(askedQuestion(issue?.description || item.body || "", item.recipient_id)).trim();
 }
 
-const QUESTION_MARK = /\?(?=[\s"'*_)\]]|$)/;
+const QUESTION_MARK = /\?(?=[\s"'*_)\]]|$)|？/;
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
 const MENTION_LINK = /\[[^\]]*\]\(mention:\/\/[^)]*\)/g;
 
 /**
- * The asker's question in a comment or description, not the whole text: the
- * paragraphs that ask something (a "?" ending a sentence, not one in a link)
- * and name the recipient; failing that, those that ask something; failing
- * that, those that name the recipient, with the next paragraph when one holds
- * only the mention. A list right after a kept paragraph is kept with it, as
- * the options of "Reply 1 or 2". Text with none of these is returned whole.
+ * The asker's question in a comment or description, not the whole text. The
+ * recipient's own ask comes first: the paragraphs that name them and ask
+ * something (a "?" ending a sentence, not one in a link, or "？"); else the
+ * paragraph right after a mention of them that stands on its own line; else
+ * the paragraphs that name them. Only text that names them nowhere falls back
+ * to the paragraphs that ask something. A list right after a kept paragraph is
+ * kept with it, as the options of "Reply 1 or 2". Text that matches none of
+ * these is returned whole.
  */
 export function askedQuestion(content: string, recipientId: string): string {
   const paragraphs = content.split(/\n\s*\n/).map((block) => block.trim()).filter(Boolean);
   if (paragraphs.length <= 1) return content.trim();
   const asks = (block: string) => QUESTION_MARK.test(block);
-  const names = (block: string) => block.includes(recipientId);
-  const tiers = [(block: string) => asks(block) && names(block), asks, names];
+  const names = (block: string) => block.includes(`mention://member/${recipientId})`);
+  const onlyMention = (block: string) => block.replace(MENTION_LINK, "").replace(/[\s:,.-]/g, "") === "";
+  const afterOwnMention = (index: number) => index > 0 && names(paragraphs[index - 1]!) && onlyMention(paragraphs[index - 1]!);
+  const tiers: Array<(block: string, index: number) => boolean> = [
+    (block) => names(block) && !onlyMention(block) && asks(block),
+    (_, index) => afterOwnMention(index),
+    (block) => names(block) && !onlyMention(block),
+    (block) => !paragraphs.some(names) && asks(block),
+  ];
   let picked: number[] = [];
   for (const tier of tiers) {
-    picked = paragraphs.flatMap((block, index) => (tier(block) ? [index] : []));
+    picked = paragraphs.flatMap((block, index) => (tier(block, index) ? [index] : []));
     if (picked.length > 0) break;
   }
   if (picked.length === 0) return content.trim();
   const keep = new Set<number>();
-  const take = (index: number) => {
+  for (const index of picked) {
+    // The standalone mention reads with the question it introduces.
+    if (afterOwnMention(index)) keep.add(index - 1);
     keep.add(index);
     for (let next = index + 1; next < paragraphs.length && paragraphs[next]!.split("\n").every((line) => LIST_LINE.test(line)); next++) {
       keep.add(next);
     }
-  };
-  for (const index of picked) {
-    take(index);
-    const onlyMention = paragraphs[index]!.replace(MENTION_LINK, "").trim() === "";
-    if (onlyMention && index + 1 < paragraphs.length) take(index + 1);
   }
   return [...keep].sort((a, b) => a - b).map((index) => paragraphs[index]).join("\n\n");
 }

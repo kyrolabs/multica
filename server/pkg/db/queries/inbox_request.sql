@@ -5,9 +5,10 @@
 -- index idx_inbox_active_by_issue.
 
 -- name: AnswerInboxRequests :many
--- Any comment by the recipient on the issue answers their open mention
--- requests there, in any thread or none, a mention in the description
--- included. The request of a structured decision is answered with its
+-- A comment the recipient typed on the issue answers their open mention
+-- requests there raised before it, in any thread or none, a mention in the
+-- description included; a request raised after it stays open, however late
+-- this runs. The request of a structured decision is answered with its
 -- decision, in the comment's own transaction (answerDecisionsForComment).
 UPDATE inbox_item i SET request_state = 'answered',
        request_answer = sqlc.arg('answer')::text,
@@ -17,6 +18,7 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.issue_id = sqlc.arg('issue_id')
   AND i.archived = false
   AND i.type = 'mentioned' AND i.request_state = 'open'
+  AND i.created_at < (SELECT c.created_at FROM comment c WHERE c.id = sqlc.arg('comment_id')::uuid)
   AND NOT EXISTS (SELECT 1 FROM issue_decision d
                   WHERE d.workspace_id = i.workspace_id
                     AND d.recipient_id = i.recipient_id
@@ -80,6 +82,18 @@ WHERE iss.id = i.issue_id
   AND i.type = 'mentioned' AND i.request_state = 'open'
   AND iss.status = ANY(sqlc.arg('terminal_status_keys')::text[])
 RETURNING i.id, i.recipient_id;
+
+-- name: AnswerOpenInboxRequestsOnIssue :many
+-- The recipient answered outside Multica every open question on one issue
+-- (multica inbox answer --issue): their open mention requests there, snoozed
+-- ones included. Assignment and app requests close by their own rules.
+UPDATE inbox_item SET request_state = 'answered',
+       request_answer = sqlc.arg('answer')::text,
+       request_closed_at = now()
+WHERE workspace_id = sqlc.arg('workspace_id') AND issue_id = sqlc.arg('issue_id')
+  AND recipient_type = 'member' AND recipient_id = sqlc.arg('recipient_id')
+  AND archived = false AND type = 'mentioned' AND request_state = 'open'
+RETURNING id;
 
 -- name: AnswerInboxRequestElsewhere :one
 -- The recipient answered one open mention request outside Multica (in a

@@ -62,15 +62,19 @@ export function useInboxSnooze() {
           unsnoozeAsync({ id: item.id, read: wasRead }).catch(failed(t(($) => $.snooze.unsnooze_failed)));
         }
       };
-      snoozeAsync({ id: item.id, until }).then(
-        () =>
+      // Resolves true once the server confirmed the snooze, false when it failed.
+      return snoozeAsync({ id: item.id, until }).then(
+        () => {
           toastInboxUndo(t(($) => $.snooze.toast_snoozed, { time: formatSnoozeTime(until, new Date(), locale) }), {
             label: t(($) => $.snooze.undo),
             undo,
-          }),
+          });
+          return true;
+        },
         (err: unknown) => {
           returnRow(key);
           failed(t(($) => $.snooze.failed))(err);
+          return false;
         },
       );
     },

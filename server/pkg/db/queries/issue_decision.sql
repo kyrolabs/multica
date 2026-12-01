@@ -109,11 +109,13 @@ WHERE workspace_id = sqlc.arg('workspace_id') AND comment_id = sqlc.arg('comment
 RETURNING *;
 
 -- name: LockOpenIssueDecisionsForRecipient :many
--- The recipient's open decisions on an issue, locked, oldest first: a comment
--- of theirs on the issue answers each of them (answerDecisionsForComment).
+-- The recipient's open decisions on an issue asked before their comment,
+-- locked, oldest first: the comment answers each of them
+-- (answerDecisionsForComment). One asked after it waits for a later answer.
 SELECT * FROM issue_decision
 WHERE workspace_id = sqlc.arg('workspace_id') AND issue_id = sqlc.arg('issue_id')
   AND recipient_id = sqlc.arg('recipient_id') AND state = 'open'
+  AND created_at < sqlc.arg('asked_before')::timestamptz
 ORDER BY created_at, id
 FOR UPDATE;
 

@@ -19,14 +19,13 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// InboxCloseNotePayloadKey marks the comment:created event of a close note,
-// so the answer rule does not take the note for an answer.
-const InboxCloseNotePayloadKey = "inbox_close_note"
-
-// InboxDecisionActionPayloadKey marks the comment:created event of a comment
-// a decision action posted (an option, a close note, a question): it settles
-// only its own decision, so the answer rule leaves other requests open.
-const InboxDecisionActionPayloadKey = "inbox_decision_action"
+// InboxAnswersPayloadKey is true on the comment:created event of a comment a
+// member typed in person through CreateComment, the only comment that answers
+// their open requests on the issue. A machine credential that resolves to the
+// member, an agent, a decision action's comment (an option, a close note, a
+// question) and the "Close without answer" note leave it out, so they answer
+// nothing; so does any event that does not carry it.
+const InboxAnswersPayloadKey = "inbox_answers"
 
 // closedWithoutAnswerNote is the reply "Close without answer" leaves in a
 // mention's thread, so whoever asked knows no answer is coming.
@@ -128,7 +127,7 @@ func (h *Handler) closeInboxRequestItem(w http.ResponseWriter, r *http.Request, 
 
 	workspaceID := uuidToString(item.WorkspaceID)
 	if note != nil {
-		payload := map[string]any{"comment": commentToResponse(*note, nil, nil), InboxCloseNotePayloadKey: true}
+		payload := map[string]any{"comment": commentToResponse(*note, nil, nil)}
 		if issue, err := h.Queries.GetIssue(r.Context(), note.IssueID); err == nil {
 			payload["issue_title"] = issue.Title
 			payload["issue_status"] = issue.Status
@@ -221,6 +220,90 @@ func (h *Handler) AnswerInboxRequestElsewhere(w http.ResponseWriter, r *http.Req
 		"item_id":      uuidToString(item.ID),
 	})
 	writeJSON(w, http.StatusOK, h.enrichInboxResponse(r.Context(), inboxToResponse(item), item.IssueID))
+}
+
+// AnswerIssueInboxRequestsElsewhere records an answer the caller gave outside
+// Multica to every open question on one issue, in one transaction: each open
+// mention request of theirs there, snoozed ones included, and each open
+// decision asked of them there, in free text. 409 when none is open.
+func (h *Handler) AnswerIssueInboxRequestsElsewhere(w http.ResponseWriter, r *http.Request) {
+	userID, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	wsUUID, ok := parseUUIDOrBadRequest(w, ctxWorkspaceID(r.Context()), "workspace id")
+	if !ok || !h.requireInboxOwnerAccess(w, r, userID, wsUUID) {
+		return
+	}
+	issueID, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "issueId"), "issue id")
+	if !ok {
+		return
+	}
+	var req AnswerInboxRequestElsewhereRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	answer := inbox.AnswerText(req.Answer)
+	if answer == "" {
+		writeError(w, http.StatusBadRequest, "answer is required: quote the answer or link to it")
+		return
+	}
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer requests")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+	// Issue, then decision, then request: the order every request write takes.
+	if _, err := qtx.LockIssueForWrite(r.Context(), db.LockIssueForWriteParams{ID: issueID, WorkspaceID: wsUUID}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "issue not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "failed to answer requests")
+		}
+		return
+	}
+	decisions, err := qtx.LockOpenIssueDecisionsForRecipient(r.Context(), db.LockOpenIssueDecisionsForRecipientParams{
+		WorkspaceID: wsUUID, IssueID: issueID, RecipientID: parseUUID(userID),
+		AskedBefore: pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true},
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer requests")
+		return
+	}
+	for _, d := range decisions {
+		if _, err := qtx.AnswerIssueDecision(r.Context(), db.AnswerIssueDecisionParams{
+			ID: d.ID, WorkspaceID: d.WorkspaceID, RecipientID: d.RecipientID, Answer: answer,
+		}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, "failed to answer requests")
+			return
+		}
+	}
+	ids, err := qtx.AnswerOpenInboxRequestsOnIssue(r.Context(), db.AnswerOpenInboxRequestsOnIssueParams{
+		WorkspaceID: wsUUID, IssueID: issueID, RecipientID: parseUUID(userID), Answer: answer,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer requests")
+		return
+	}
+	if len(ids) == 0 {
+		writeError(w, http.StatusConflict, "no open request on the issue")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to answer requests")
+		return
+	}
+	logAgentInboxWrite(r, "answer_elsewhere", "issue_id", uuidToString(issueID))
+	for _, id := range ids {
+		h.publish(protocol.EventInboxRequestChanged, uuidToString(wsUUID), "member", userID, map[string]any{
+			"recipient_id": userID,
+			"item_id":      uuidToString(id),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"issue_id": uuidToString(issueID), "count": len(ids)})
 }
 
 // inboxRequestForReply checks that a comment about to be posted may answer the

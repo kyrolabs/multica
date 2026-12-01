@@ -900,56 +900,36 @@ func runInboxAnswer(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("give notification ids or --issue, not both")
 	}
 	if ref != "" {
-		client, err := newAPIClient(cmd)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := cli.APIContext(cmd.Context())
-		ids, err := openRequestIDsOnIssue(ctx, client, ref)
-		cancel()
-		if err != nil {
-			return err
-		}
-		if len(ids) == 0 {
-			return fmt.Errorf("no open request on %s", ref)
-		}
-		args = ids
+		return runInboxAnswerOnIssue(cmd, ref, answer)
 	}
 	return runInboxItemWrites(cmd, args, inboxWriteResult{Action: "answer"}, "answered", postInboxItem("answer-elsewhere", map[string]string{"answer": answer}))
 }
 
-// openRequestIDsOnIssue reads every page of the caller's open requests and
-// returns the ids of those on the issue.
-func openRequestIDsOnIssue(ctx context.Context, client *cli.APIClient, ref string) ([]string, error) {
+// runInboxAnswerOnIssue answers every open question of the caller on the issue
+// in one server call, snoozed ones included, so it never stops half way.
+func runInboxAnswerOnIssue(cmd *cobra.Command, ref, answer string) error {
+	output, err := inboxOutput(cmd)
+	if err != nil {
+		return err
+	}
+	client, err := newAPIClient(cmd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := cli.APIContext(cmd.Context())
+	defer cancel()
 	issue, err := resolveIssueRef(ctx, client, ref)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var ids []string
-	cursor := ""
-	for {
-		path := "/api/inbox/requests"
-		if cursor != "" {
-			path += "?cursor=" + url.QueryEscape(cursor)
-		}
-		var page struct {
-			Items []struct {
-				ID      string  `json:"id"`
-				IssueID *string `json:"issue_id"`
-			} `json:"items"`
-			NextCursor *string `json:"next_cursor"`
-		}
-		if err := client.GetJSON(ctx, path, &page); err != nil {
-			return nil, fmt.Errorf("list open requests: %w", err)
-		}
-		for _, it := range page.Items {
-			if it.IssueID != nil && strings.EqualFold(*it.IssueID, issue.ID) {
-				ids = append(ids, it.ID)
-			}
-		}
-		if page.NextCursor == nil || *page.NextCursor == "" {
-			return ids, nil
-		}
-		cursor = *page.NextCursor
+	var resp struct {
+		Count int64 `json:"count"`
 	}
+	if err := client.PostJSON(ctx, "/api/inbox/issues/"+url.PathEscape(issue.ID)+"/answer-elsewhere", map[string]string{"answer": answer}, &resp); err != nil {
+		if msg := cli.ServerMessage(err); msg != "" {
+			return fmt.Errorf("%s: %s", ref, msg)
+		}
+		return err
+	}
+	return printInboxCount(output, inboxWriteResult{Action: "answer", Count: resp.Count, IssueID: issue.ID}, "answered")
 }

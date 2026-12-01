@@ -2,9 +2,11 @@ package inbox
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -39,14 +41,16 @@ func OwnRow(item db.InboxItem) bool {
 	return item.RequestState.Valid && (item.RequestState.String == RequestOpen || item.RequestState.String == RequestAnswered)
 }
 
-// Answer marks the author's open mention requests on the issue as answered
-// by their comment, wherever it sits on the issue. Later comments, an agent's
-// thanks included, do not reopen them: only a new request is open.
-func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, authorID pgtype.UUID, content string) error {
+// Answer marks the author's open mention requests on the issue raised before
+// their comment commentID as answered by it, wherever it sits on the issue.
+// Later comments, an agent's thanks included, do not reopen them: only a new
+// request is open.
+func Answer(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, authorID, commentID pgtype.UUID, content string) error {
 	rows, err := queries.AnswerInboxRequests(ctx, db.AnswerInboxRequestsParams{
 		WorkspaceID: workspaceID,
 		RecipientID: authorID,
 		IssueID:     issueID,
+		CommentID:   commentID,
 		Answer:      answerText(content),
 	})
 	if err != nil {
@@ -89,19 +93,41 @@ func CloseAssignments(ctx context.Context, queries *db.Queries, pub Publisher, w
 	return nil
 }
 
+// TxBeginner starts the transaction CloseIssue writes in (a *pgxpool.Pool).
+type TxBeginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
 // CloseIssue closes the open mention requests of an issue that reached one of
-// terminalStatusKeys, and withdraws its open structured decisions first: a
-// decision is always written before its request.
-func CloseIssue(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID pgtype.UUID, terminalStatusKeys []string) error {
-	if _, err := queries.WithdrawIssueDecisionsOnClosedIssue(ctx, db.WithdrawIssueDecisionsOnClosedIssueParams{
+// terminalStatusKeys and withdraws its open structured decisions, in one
+// transaction under the issue's row lock (lock order issue, decision, inbox
+// row): a reopen waits for it or runs first, so a withdrawn decision never
+// keeps an open request. Events go out after commit.
+func CloseIssue(ctx context.Context, pool TxBeginner, queries *db.Queries, pub Publisher, workspaceID, issueID pgtype.UUID, terminalStatusKeys []string) error {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	qtx := queries.WithTx(tx)
+	if _, err := qtx.LockIssueForWrite(ctx, db.LockIssueForWriteParams{ID: issueID, WorkspaceID: workspaceID}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // deleted meanwhile, with its requests
+		}
+		return err
+	}
+	if _, err := qtx.WithdrawIssueDecisionsOnClosedIssue(ctx, db.WithdrawIssueDecisionsOnClosedIssueParams{
 		WorkspaceID: workspaceID, IssueID: issueID, TerminalStatusKeys: terminalStatusKeys,
 	}); err != nil {
 		return err
 	}
-	rows, err := queries.CloseInboxIssueRequests(ctx, db.CloseInboxIssueRequestsParams{
+	rows, err := qtx.CloseInboxIssueRequests(ctx, db.CloseInboxIssueRequestsParams{
 		WorkspaceID: workspaceID, IssueID: issueID, TerminalStatusKeys: terminalStatusKeys,
 	})
 	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	for _, r := range rows {

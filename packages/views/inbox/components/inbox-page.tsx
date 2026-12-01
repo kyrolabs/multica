@@ -20,6 +20,7 @@ import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inb
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
+  inboxKeys,
   inboxListOptions,
   archivedInboxLookupOptions,
   deduplicateInboxItems,
@@ -698,6 +699,36 @@ export function InboxPage() {
     recordTransition(wsId, nextKey, "next");
     setSelectedKey(nextKey);
   };
+  // The open row as of the latest render, for work that lands after it.
+  const latestSelectedKey = useRef(selectedKey);
+  useEffect(() => {
+    latestSelectedKey.current = selectedKey;
+  });
+  // The answer card answered, closed or snoozed request `id`, and the Inbox
+  // list has been read again: if the reader is still on it, open the next row
+  // that still waits. One answer can settle other requests on the issue too,
+  // so a row the fresh list no longer holds open is passed over. `list` is the
+  // order the reader saw when they acted.
+  const openNextAfterRequest = (id: string, list: InboxItem[]) => {
+    const target = list.find((i) => i.id === id);
+    const key = target ? inboxRowKey(target) : null;
+    if (!key || key !== latestSelectedKey.current) return;
+    const fresh = new Map((queryClient.getQueryData<InboxItem[]>(inboxKeys.list(wsId)) ?? []).map((i) => [i.id, i]));
+    const settled = (row: InboxItem) => {
+      const now = fresh.get(row.id);
+      return (
+        !now ||
+        now.archived ||
+        (isOpenRequest(row) && !isOpenRequest(now)) ||
+        (!!now.snoozed_until && new Date(now.snoozed_until).getTime() > Date.now())
+      );
+    };
+    leaveRow(wsId, key);
+    const next = nextInboxRow(list, key, settled);
+    const nextKey = next ? inboxRowKey(next) : "";
+    recordTransition(wsId, nextKey, "next");
+    setSelectedKey(nextKey);
+  };
   // A batch archive that takes the open row moves on to the next one it leaves.
   // No batch archive takes an open request: it stays until it is answered.
   const archiveBatch = (
@@ -1127,7 +1158,7 @@ export function InboxPage() {
     // Answering, closing or snoozing it there opens the next row, so the list is worked through one by one.
     card:
       isLiveTab && detailItem && isOpenRequest(detailItem) ? (
-        <InboxRequestCards wsId={wsId} item={detailItem} onDone={() => advanceSelectionPast(detailItem.id, listedItems)} />
+        <InboxRequestCards wsId={wsId} item={detailItem} onDone={() => openNextAfterRequest(detailItem.id, listedItems)} />
       ) : undefined,
     bar: (issueActions) =>
       isArchivedView && detailItem ? (

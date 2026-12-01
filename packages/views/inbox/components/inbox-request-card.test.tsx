@@ -188,6 +188,22 @@ describe("InboxRequestCards", () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
   });
 
+  it("moves on after a confirmed snooze, and stays on a failed one", async () => {
+    const onDone = vi.fn();
+    const snoozeInbox = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ id: "req-1" });
+    Object.assign(api, { snoozeInbox });
+    renderCards([item({})], undefined, [], onDone);
+    const snoozeOnce = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Snooze" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: /1 hour/ }));
+    };
+    await snoozeOnce();
+    await waitFor(() => expect(snoozeInbox).toHaveBeenCalledTimes(1));
+    expect(onDone).not.toHaveBeenCalled();
+    await snoozeOnce();
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+  });
+
   it("moves on after a sent reply, and stays on a failed one", async () => {
     const onDone = vi.fn();
     api.createComment.mockRejectedValueOnce(new Error("offline"));
@@ -223,6 +239,16 @@ describe("askedQuestion", () => {
   });
   it("ignores a ? inside a link", () => {
     expect(askedQuestion(`See https://x.test/a?b=1 now.\n\n${me} the text is final.`, "me")).toBe(`${me} the text is final.`);
+  });
+  it("prefers the recipient's own ask to another member's question", () => {
+    const pat = "[@Pat](mention://member/pat)";
+    expect(askedQuestion(`${pat} When will the tests finish?\n\n${me} Please approve the release.`, "me")).toBe(`${me} Please approve the release.`);
+  });
+  it("takes a question ending in ？", () => {
+    expect(askedQuestion(`Report.\n\n${me} 承認しますか？\n\nDetails.`, "me")).toBe(`${me} 承認しますか？`);
+  });
+  it("falls back to an unaddressed question only when no paragraph names the recipient", () => {
+    expect(askedQuestion("Report done.\n\nShould we ship today?\n\nDetails.", "me")).toBe("Should we ship today?");
   });
   it("returns text that names no one and asks nothing whole", () => {
     expect(askedQuestion("One.\n\nTwo.", "me")).toBe("One.\n\nTwo.");
