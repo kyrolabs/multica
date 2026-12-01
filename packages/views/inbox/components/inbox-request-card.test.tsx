@@ -244,6 +244,15 @@ describe("askedQuestion", () => {
     const pat = "[@Pat](mention://member/pat)";
     expect(askedQuestion(`${pat} When will the tests finish?\n\n${me} Please approve the release.`, "me")).toBe(`${me} Please approve the release.`);
   });
+  it("leaves out a question above a standalone mention that is addressed to someone else", () => {
+    const pat = "[@Pat](mention://member/pat)";
+    expect(askedQuestion(`${pat} When will the tests finish?\n\n${me}\n\nCan you approve the release?`, "me")).toBe(
+      `${me}\n\nCan you approve the release?`,
+    );
+  });
+  it("passes over a standalone mention with nothing to keep around it", () => {
+    expect(askedQuestion(`Please approve on Friday. ${me}\n\nThe build is green.\n\n${me}`, "me")).toBe(`Please approve on Friday. ${me}`);
+  });
   it("keeps the question written above a mention that stands on its own line, with its options", () => {
     const text = `KYRO-186: plan the switch? Reply "1" or "2".\n\n${me}\n\n1. Yes (my pick)\n2. No\n\nChecklist: KYRO-186.`;
     expect(askedQuestion(text, "me")).toBe(`KYRO-186: plan the switch? Reply "1" or "2".\n\n${me}\n\n1. Yes (my pick)\n2. No`);

@@ -221,13 +221,15 @@ function useRequestQuestion(item: InboxItem, issueId: string): string {
 const QUESTION_MARK = /\?(?=[\s"'*_)\]]|$)|？/;
 const LIST_LINE = /^\s*(?:[-*+]|\d+[.)])\s/;
 const MENTION_LINK = /\[[^\]]*\]\(mention:\/\/[^)]*\)/g;
+const ADDRESSED = /\(mention:\/\/(?:member|agent)\//;
 
 /**
  * The asker's question in a comment or description, not the whole text. The
  * recipient's own ask comes first: the paragraphs that name them and ask
  * something (a "?" ending a sentence, not one in a link, or "？"). Else, around
  * a mention of them that stands on its own line: that mention, the paragraph
- * before it when it asks something, and the paragraph after it. Else the
+ * before it when it asks something and names no one else, and the paragraph
+ * after it; a mention with neither is passed over. Else the
  * paragraphs that name them. Only text that names them nowhere falls back to
  * the paragraphs that ask something. A list right after a kept paragraph is
  * kept with it, as the options of "Reply 1 or 2". Text that matches none of
@@ -242,11 +244,15 @@ export function askedQuestion(content: string, recipientId: string): string {
   const indexes = (test: (block: string) => boolean) => paragraphs.flatMap((block, index) => (test(block) ? [index] : []));
   let picked = indexes((block) => names(block) && !onlyMention(block) && asks(block));
   if (picked.length === 0) {
-    picked = indexes((block) => names(block) && onlyMention(block)).flatMap((index) => [
-      ...(index > 0 && asks(paragraphs[index - 1]!) ? [index - 1] : []),
-      index,
-      ...(index + 1 < paragraphs.length ? [index + 1] : []),
-    ]);
+    // The ask above a standalone mention, unless it is addressed to someone else.
+    const asksAbove = (index: number) => {
+      const above = paragraphs[index - 1];
+      return !!above && asks(above) && (names(above) || !ADDRESSED.test(above));
+    };
+    picked = indexes((block) => names(block) && onlyMention(block)).flatMap((index) => {
+      const around = [...(asksAbove(index) ? [index - 1] : []), ...(index + 1 < paragraphs.length ? [index + 1] : [])];
+      return around.length > 0 ? [...around, index] : [];
+    });
   }
   if (picked.length === 0) picked = indexes((block) => names(block) && !onlyMention(block));
   if (picked.length === 0 && !paragraphs.some(names)) picked = indexes(asks);
