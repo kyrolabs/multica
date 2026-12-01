@@ -612,9 +612,12 @@
 }
 
 /* A member chip that mentions the signed-in viewer (comment threads). The
-   padding replaces the margin, so the chip takes the same width. */
+   padding replaces the margin, so the chip takes the same width.
+   --primary-foreground is near-white in light and near-black in dark, which
+   keeps the text readable on each theme's --destructive. */
 .rich-text-editor .mention.mention-you {
-  background: color-mix(in srgb, var(--destructive) 20%, transparent);
+  background: var(--destructive);
+  color: var(--primary-foreground);
   border-radius: var(--radius-sm);
   margin: 0;
   padding: 0 0.125rem;
