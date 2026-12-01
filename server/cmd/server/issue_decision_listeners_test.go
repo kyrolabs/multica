@@ -117,9 +117,9 @@ func TestIssueDecision_ListenerLeavesDecisionsToTheReply(t *testing.T) {
 	}
 }
 
-// KYRO-90's rule stands for plain mentions: a reply from the second card in a
-// thread also answers the first plain mention there.
-func TestIssueDecision_CardReplyKeepsThePlainMentionThreadRule(t *testing.T) {
+// KYRO-338: a reply under the second plain mention in a thread answers that
+// mention only; the first one, above it, stays open.
+func TestIssueDecision_ReplyAnswersOnlyTheNearestPlainMention(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
 	email := "decision-plain-rule@multica.ai"
@@ -130,9 +130,9 @@ func TestIssueDecision_CardReplyKeepsThePlainMentionThreadRule(t *testing.T) {
 
 	first := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" first?")
 	second := insertRequestComment(t, bus, issueID, "member", testUserID, first, mentionOf(stephane)+" second?")
-	insertRequestComment(t, bus, issueID, "member", stephane, second, "both fine")
-	if a, b := requestStateFor(t, stephane, first), requestStateFor(t, stephane, second); a != "answered" || b != "answered" {
-		t.Fatalf("plain mentions after a reply in their thread: first=%q second=%q, want both answered", a, b)
+	insertRequestComment(t, bus, issueID, "member", stephane, second, "second is fine")
+	if a, b := requestStateFor(t, stephane, first), requestStateFor(t, stephane, second); a != "open" || b != "answered" {
+		t.Fatalf("plain mentions after a reply to the second: first=%q second=%q, want open/answered", a, b)
 	}
 }
 

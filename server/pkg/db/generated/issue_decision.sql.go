@@ -528,26 +528,36 @@ SELECT id, workspace_id, issue_id, comment_id, asker_type, asker_id, recipient_i
 WHERE workspace_id = $1 AND issue_id = $2
   AND recipient_id = $3 AND state = 'open'
   AND created_at < $4::timestamptz
+  AND ($5::uuid IS NULL
+       OR comment_id = COALESCE($6::uuid,
+                                reply_request_comment_id($5::uuid, $3)))
 ORDER BY created_at, id
 FOR UPDATE
 `
 
 type LockOpenIssueDecisionsForRecipientParams struct {
-	WorkspaceID pgtype.UUID        `json:"workspace_id"`
-	IssueID     pgtype.UUID        `json:"issue_id"`
-	RecipientID pgtype.UUID        `json:"recipient_id"`
-	AskedBefore pgtype.Timestamptz `json:"asked_before"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	RecipientID     pgtype.UUID        `json:"recipient_id"`
+	AskedBefore     pgtype.Timestamptz `json:"asked_before"`
+	ReplyID         pgtype.UUID        `json:"reply_id"`
+	TargetCommentID pgtype.UUID        `json:"target_comment_id"`
 }
 
-// The recipient's open decisions on an issue asked before their comment,
-// locked, oldest first: the comment answers each of them
-// (answerDecisionsForComment). One asked after it waits for a later answer.
+// The recipient's open decisions on an issue asked before asked_before,
+// locked, oldest first. With reply_id, only the decision asked in the one
+// comment that reply answers: target_comment_id when the reply was sent from
+// that request's card, else the nearest question above the reply
+// (reply_request_comment_id). Without reply_id, every one (an answer given
+// elsewhere for the whole issue).
 func (q *Queries) LockOpenIssueDecisionsForRecipient(ctx context.Context, arg LockOpenIssueDecisionsForRecipientParams) ([]IssueDecision, error) {
 	rows, err := q.db.Query(ctx, lockOpenIssueDecisionsForRecipient,
 		arg.WorkspaceID,
 		arg.IssueID,
 		arg.RecipientID,
 		arg.AskedBefore,
+		arg.ReplyID,
+		arg.TargetCommentID,
 	)
 	if err != nil {
 		return nil, err

@@ -2014,7 +2014,9 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		"issue_revision":      created.IssueRevision,
 		// KYRO-86: "" on every comment but a decision's question.
 		DecisionRecipientPayloadKey: decisionRecipientOf(r),
-		InboxAnswersPayloadKey:      authorType == "member" && !isMachineCredentialActor(r) && !isDecisionActionComment(r),
+		// A card reply answered its own request in the transaction: the
+		// listener answers nothing more for it.
+		InboxAnswersPayloadKey: authorType == "member" && !isMachineCredentialActor(r) && !isDecisionActionComment(r) && inboxRequest == nil,
 	})
 
 	// A reply in a resolved thread re-opens it. Done after CreateComment commits

@@ -75,9 +75,9 @@ func requestRows(t *testing.T, issueID, recipientID string) (open, answered, clo
 
 func mentionOf(id string) string { return "[@S](mention://member/" + id + ")" }
 
-// Any comment of the recipient on the issue answers their open requests there,
-// in the thread or not, and a later "Thanks" does not reopen them.
-func TestInboxRequest_AnyCommentOfHisAnswersAndThanksDoesNotReopen(t *testing.T) {
+// The recipient's reply under the request's comment answers it, his comment
+// elsewhere on the issue does not, and a later "Thanks" does not reopen it.
+func TestInboxRequest_HisReplyInTheThreadAnswersAndThanksDoesNotReopen(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
 	email := "request-reply@multica.ai"
@@ -99,8 +99,14 @@ func TestInboxRequest_AnyCommentOfHisAnswersAndThanksDoesNotReopen(t *testing.T)
 		t.Fatalf("another member's comment closed the request")
 	}
 
-	// His comment outside the thread answers it.
-	insertRequestComment(t, bus, issueID, "member", stephane, "", "Approved")
+	// His comment outside the thread answers nothing.
+	insertRequestComment(t, bus, issueID, "member", stephane, "", "an unrelated note")
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 1 {
+		t.Fatalf("his comment outside the thread closed the request")
+	}
+
+	// His reply in the thread answers it.
+	insertRequestComment(t, bus, issueID, "member", stephane, question, "Approved")
 	open, answered, _, answer := requestRows(t, issueID, stephane)
 	if open != 0 || answered != 1 || answer != "Approved" {
 		t.Fatalf("after his comment: open=%d answered=%d answer=%q", open, answered, answer)
@@ -238,9 +244,9 @@ func publishIssueUpdate(bus *events.Bus, issueID, status, assigneeID string, fla
 }
 
 // The note "Close without answer" leaves answers no other request, and a
-// plain comment of the recipient then answers every one, a mention made in
-// the description included.
-func TestInboxRequest_CloseNoteAnswersNothingAndPlainCommentAnswersAll(t *testing.T) {
+// plain comment of the recipient answers none either, a mention made in the
+// description included.
+func TestInboxRequest_CloseNoteAndPlainCommentAnswerNothing(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
 	email := "request-closenote@multica.ai"
@@ -278,8 +284,8 @@ func TestInboxRequest_CloseNoteAnswersNothingAndPlainCommentAnswersAll(t *testin
 		t.Fatalf("after the close note: open=%d answered=%d, want all 3 still open", open, answered)
 	}
 	insertRequestComment(t, bus, issueID, "member", stephane, "", "a plain comment on the issue")
-	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 0 || answered != 3 {
-		t.Fatalf("after his plain comment: open=%d answered=%d, want 0/3", open, answered)
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 3 || answered != 0 {
+		t.Fatalf("after his plain comment: open=%d answered=%d, want all 3 still open", open, answered)
 	}
 }
 
@@ -304,29 +310,92 @@ func TestInboxRequest_AnswersOnlyTypedCommentsAndEarlierRequests(t *testing.T) {
 			},
 		})
 	}
-	insert := func(content string) string {
+	insert := func(parentID, content string) string {
 		var id string
 		if err := testPool.QueryRow(context.Background(), `
-			INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type)
-			VALUES ($1, $2, 'member', $3, $4, 'comment') RETURNING id`,
-			issueID, testWorkspaceID, stephane, content).Scan(&id); err != nil {
+			INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content, type, parent_id)
+			VALUES ($1, $2, 'member', $3, $4, 'comment', $5) RETURNING id`,
+			issueID, testWorkspaceID, stephane, content, parentID).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		return id
 	}
 
-	insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" first?")
-	publish(insert("from a cloud token"), "from a cloud token", false)
+	first := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" first?")
+	publish(insert(first, "from a cloud token"), "from a cloud token", false)
 	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 1 || answered != 0 {
 		t.Fatalf("an untyped comment answered: open=%d answered=%d", open, answered)
 	}
 
 	// His comment is written, then a newer question lands before its event is handled.
-	older := insert("Yes to the first")
-	insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" second?")
+	older := insert(first, "Yes to the first")
+	insertRequestComment(t, bus, issueID, "member", testUserID, first, mentionOf(stephane)+" second?")
 	publish(older, "Yes to the first", true)
 	if open, answered, _, answer := requestRows(t, issueID, stephane); open != 1 || answered != 1 || answer != "Yes to the first" {
 		t.Fatalf("after the older comment: open=%d answered=%d answer=%q, want the newer request open", open, answered, answer)
+	}
+}
+
+// KYRO-338: two requests on one issue, in one thread. His comment in the
+// thread above the first request, then his reply under the second request,
+// answer only the second; the first stays open.
+func TestInboxRequest_TwoRequestsOneIssueHisReplyAnswersOnlyItsOwn(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-two-on-issue@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	state := func(commentID string) string {
+		t.Helper()
+		var s string
+		if err := testPool.QueryRow(context.Background(), `
+			SELECT request_state FROM inbox_item
+			WHERE issue_id = $1 AND recipient_id = $2 AND details->>'comment_id' = $3`,
+			issueID, stephane, commentID).Scan(&s); err != nil {
+			t.Fatalf("request of %s: %v", commentID, err)
+		}
+		return s
+	}
+
+	root := insertRequestComment(t, bus, issueID, "member", testUserID, "", "Release report")
+	report := insertRequestComment(t, bus, issueID, "member", testUserID, root, "The PMU check failed")
+	pmu := insertRequestComment(t, bus, issueID, "member", testUserID, report, mentionOf(stephane)+" may the check use the loader access? Reply 1 or 2.")
+
+	// His comment in the same thread, under the first comment, is about something else.
+	note := insertRequestComment(t, bus, issueID, "member", stephane, root, "for the ticket size we need to be mindful")
+	if got := state(pmu); got != "open" {
+		t.Fatalf("PMU request after his thread comment = %q, want open", got)
+	}
+
+	ticket := insertRequestComment(t, bus, issueID, "member", testUserID, note, mentionOf(stephane)+" everywhere or only in the email? Reply 1 or 2.")
+	insertRequestComment(t, bus, issueID, "member", stephane, ticket, "1")
+	if got := state(ticket); got != "answered" {
+		t.Fatalf("ticket request after his reply = %q, want answered", got)
+	}
+	if got := state(pmu); got != "open" {
+		t.Fatalf("PMU request after his reply to the ticket question = %q, want open", got)
+	}
+
+	// A follow-up asked under the PMU question: his reply to the follow-up
+	// answers it alone, not the PMU question above it.
+	follow := insertRequestComment(t, bus, issueID, "member", testUserID, pmu, mentionOf(stephane)+" and from which date?")
+	insertRequestComment(t, bus, issueID, "member", stephane, follow, "Monday")
+	if got := state(follow); got != "answered" {
+		t.Fatalf("follow-up after his reply = %q, want answered", got)
+	}
+	if got := state(pmu); got != "open" {
+		t.Fatalf("PMU request after his reply to the follow-up = %q, want open", got)
+	}
+	// A second reply under the answered follow-up still stops there.
+	insertRequestComment(t, bus, issueID, "member", stephane, follow, "Monday at 9")
+	if got := state(pmu); got != "open" {
+		t.Fatalf("PMU request after a second reply to the follow-up = %q, want open", got)
+	}
+	insertRequestComment(t, bus, issueID, "member", stephane, pmu, "2")
+	if got := state(pmu); got != "answered" {
+		t.Fatalf("PMU request after his reply to it = %q, want answered", got)
 	}
 }
 

@@ -15,8 +15,8 @@ import (
 )
 
 // registerInboxRequestListeners applies the close rules of open inbox
-// requests (inbox.IsRequest): a member's comment answers their mention
-// requests on the issue, a resolved thread closes the ones raised in it, a
+// requests (inbox.IsRequest): a member's reply answers their mention
+// request on the nearest question above it, a resolved thread closes the ones raised in it, a
 // done or cancelled issue closes its mention requests, and an assignment
 // request closes once the issue is done, cancelled or reassigned.
 // App requests close in connectedapps when they stop pending.
