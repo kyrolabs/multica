@@ -309,9 +309,12 @@ export function InboxPage() {
   const keptRow = !isLiveTab ? null : opensAnyLiveRow ? sectionList.kept : pageList.kept;
   // Left the Inbox rather than only the filters, so there is nothing left to act on.
   const settledRow = keptRow && keptRow.reason !== "filtered" ? keptRow : null;
+  // A request answered while open moved to the other tab: the list keeps it in
+  // place, and the detail keeps it open.
+  const keptOutsideTab = keptRow && !items.some((i) => inboxRowKey(i) === keptRow.key) ? keptRow : null;
   const selectionItems = useMemo(() => {
     if (isSnoozedView) return [];
-    if (opensAnyLiveRow) return settledRow ? [...items, settledRow.item] : items;
+    if (opensAnyLiveRow) return keptOutsideTab ? [...items, keptOutsideTab.item] : items;
     if (!isArchivedView) return pageList.rows;
     if (selectedOnPage) {
       return opensAnyArchivedRow && !filteredItems.some((i) => inboxRowKey(i) === selectedKey)
@@ -331,7 +334,7 @@ export function InboxPage() {
   }, [
     isSnoozedView,
     opensAnyLiveRow,
-    settledRow,
+    keptOutsideTab,
     items,
     isArchivedView,
     pageList.rows,
@@ -707,7 +710,8 @@ export function InboxPage() {
   // The answer card answered, closed or snoozed request `id`, and the Inbox
   // list has been read again: if the reader is still on it, open the next row
   // that still waits. One answer can settle other requests on the issue too,
-  // so a row the fresh list no longer holds open is passed over. `list` is the
+  // so a row the fresh list no longer holds open is passed over. When nothing
+  // else waits, the issue stays open with the reply in view. `list` is the
   // order the reader saw when they acted.
   const openNextAfterRequest = (id: string, list: InboxItem[]) => {
     const target = list.find((i) => i.id === id);
@@ -723,9 +727,10 @@ export function InboxPage() {
         (!!now.snoozed_until && new Date(now.snoozed_until).getTime() > Date.now())
       );
     };
-    leaveRow(wsId, key);
     const next = nextInboxRow(list, key, settled);
-    const nextKey = next ? inboxRowKey(next) : "";
+    if (!next) return;
+    leaveRow(wsId, key);
+    const nextKey = inboxRowKey(next);
     recordTransition(wsId, nextKey, "next");
     setSelectedKey(nextKey);
   };

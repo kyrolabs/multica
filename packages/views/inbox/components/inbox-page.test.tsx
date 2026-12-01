@@ -400,6 +400,13 @@ describe("InboxPage", () => {
     rerender(<InboxPage />);
     act(() => onDone!());
     expect(replace).not.toHaveBeenCalled();
+
+    // He answered the last one: nothing else waits, so its issue stays open.
+    const onLastDone = (issueDetailProps.at(-1)?.inbox as { card?: { props: { onDone?: () => void } } }).card?.props.onDone;
+    queryClient.getQueryData.mockReturnValue(listData.active.map((row) => ({ ...row, request_state: "answered" })));
+    act(() => onLastDone!());
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("issue-detail")).toBeTruthy();
     queryClient.getQueryData.mockReset();
   });
 
