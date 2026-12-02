@@ -470,17 +470,48 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 	}
 }
 
-// KYRO-359: an answered request is one of its issue's updates: archiving the
-// issue's row takes it too, while an open request on the issue stays.
+// KYRO-359: once no question on the issue is open, an answered request is
+// one of its issue's updates: archiving the issue's row takes it too.
 func TestAnsweredRequestJoinsIssueArchive(t *testing.T) {
 	f := newRequestFixture(t)
 	answered := f.row(t, "mentioned", "answered", true, `{"mention_via":"member"}`)
-	open := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
 	thanks := f.row(t, "new_comment", "", false, "")
 	req := inboxRequest(http.MethodPost, "/api/inbox/"+thanks+"/archive", f.workspaceID)
 	testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", thanks)).Want(http.StatusOK)
-	if !archived(t, answered) || archived(t, open) {
-		t.Fatalf("archiving the issue's row: answer archived=%v, open request archived=%v; want true/false", archived(t, answered), archived(t, open))
+	if !archived(t, answered) || !archived(t, thanks) {
+		t.Fatalf("archiving the issue's row: answer archived=%v, update archived=%v; want true/true", archived(t, answered), archived(t, thanks))
+	}
+}
+
+// KYRO-359: while the issue still has an open request, its answered request
+// stays in the running list of questions: the auto-archive on an agent
+// trigger, and archiving the answer by hand, leave it. Once the last request
+// closes, the same auto-archive takes it with the rest of the issue's row.
+func TestAnsweredRequestStaysWhileIssueHasOpenRequest(t *testing.T) {
+	f := newRequestFixture(t)
+	answered := f.row(t, "mentioned", "answered", true, `{"mention_via":"member"}`)
+	open := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
+	update := f.row(t, "new_comment", "", false, "")
+	autoArchive := func() {
+		inbox.ArchiveActorIssueInbox(context.Background(), testHandler.Queries, nil, f.workspaceID, f.issueID,
+			"member", testUserID, inbox.AutoArchiveAgentTriggerPref)
+	}
+
+	autoArchive()
+	if archived(t, answered) || archived(t, open) || !archived(t, update) {
+		t.Fatalf("agent-trigger archive with a question open: answer=%v open=%v update=%v; want false/false/true",
+			archived(t, answered), archived(t, open), archived(t, update))
+	}
+	req := inboxRequest(http.MethodPost, "/api/inbox/"+answered+"/archive", f.workspaceID)
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", answered)).Want(http.StatusOK)
+	if archived(t, answered) {
+		t.Fatal("archiving the answer by hand took it out of the running list")
+	}
+
+	dbfx.Exec(t, `UPDATE inbox_item SET request_state = 'answered', request_closed_at = now() WHERE id = $1`, open)
+	autoArchive()
+	if !archived(t, answered) || !archived(t, open) {
+		t.Fatalf("agent-trigger archive after the last answer: answers archived=%v/%v; want true/true", archived(t, answered), archived(t, open))
 	}
 }
 

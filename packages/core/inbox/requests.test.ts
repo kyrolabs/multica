@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InboxItem } from "../types";
 import { groupInboxRows } from "./group";
 import { inboxRowKey } from "./open-row";
-import { inboxQuestionList, isOpenRequest, matchesInboxSplit } from "./requests";
+import { inboxArchiveKeeps, inboxQuestionList, isOpenRequest, matchesInboxSplit } from "./requests";
 
 describe("inbox requests", () => {
   it("lists only open requests on Needs you, and every other row on Updates", () => {
@@ -65,6 +65,18 @@ describe("one row per issue (KYRO-359)", () => {
   it("orders questions asked in the same second by their time-ordered ids", () => {
     const items = [row("01b", "open", "2026-12-02T08:00:00Z"), row("01a", "open", "2026-12-02T08:00:00Z")];
     expect(ids(inboxQuestionList(items, "issue-1"))).toEqual(["01a", "01b"]);
+  });
+
+  it("keeps an issue's answered questions out of an archive while one is still open", () => {
+    const items = [
+      row("q1", "answered", "2026-12-02T08:00:00Z", "2026-12-02T09:00:00Z"),
+      row("q2", "open", "2026-12-02T08:30:00Z"),
+      row("update", null, "2026-12-02T10:00:00Z"),
+    ];
+    const keeps = inboxArchiveKeeps(items);
+    expect(items.filter(keeps).map((item) => item.id)).toEqual(["q1", "q2"]);
+    const done = items.map((item) => (item.id === "q2" ? { ...item, request_state: "answered" as const } : item));
+    expect(done.filter(inboxArchiveKeeps(done)).map((item) => item.id)).toEqual([]);
   });
 
   it("starts a new list after the last one ended", () => {

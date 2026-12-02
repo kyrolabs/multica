@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { isOpenRequest } from "./requests";
+import { inboxArchiveKeeps, isOpenRequest } from "./requests";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { inboxKeys, mapArchivedInboxCache, patchArchivedInboxCaches, type ArchivedInboxCache } from "./queries";
@@ -152,12 +152,14 @@ export function useArchiveInbox() {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       // Archive the row's group: its issue's items. An open request is never
-      // archived, and archiving one archives nothing.
+      // archived, and archiving one archives nothing; an issue's running list
+      // of questions stays while one is open.
       const target = prev?.find((i) => i.id === id);
       const issueId = target && !isOpenRequest(target) ? target.issue_id : null;
+      const keeps = inboxArchiveKeeps(prev ?? []);
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
         old?.map((item) =>
-          (item.id === id || (issueId && item.issue_id === issueId)) && !isOpenRequest(item)
+          (item.id === id || (issueId && item.issue_id === issueId)) && !keeps(item)
             ? { ...item, archived: true }
             : item,
         ),
@@ -271,8 +273,9 @@ export function useUnsubscribeArchiveInbox(callbacks: UnsubscribeArchiveCallback
     onMutate: async ({ issueId }) => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
+      const keeps = inboxArchiveKeeps(prev ?? []);
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) => (item.issue_id === issueId && !isOpenRequest(item) ? { ...item, archived: true } : item)),
+        old?.map((item) => (item.issue_id === issueId && !keeps(item) ? { ...item, archived: true } : item)),
       );
       return { prev };
     },

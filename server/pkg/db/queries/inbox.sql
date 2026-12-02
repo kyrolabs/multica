@@ -221,8 +221,16 @@ RETURNING *;
 -- Archiving ends a snooze (MUL-9333), on every archive path below: a row
 -- restored later must not come back still hidden. No archive path touches an
 -- open request (inbox.IsRequest): it stays until it is answered or closed.
-UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE id = $1 AND request_state IS DISTINCT FROM 'open'
+-- While the issue still has an open request for the recipient, its answered
+-- and closed requests stay too: they are its running list of questions
+-- (KYRO-359). No row when the item is kept.
+UPDATE inbox_item i SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE i.id = $1 AND i.request_state IS DISTINCT FROM 'open'
+  AND (i.request_state IS NULL OR NOT EXISTS (
+      SELECT 1 FROM inbox_item asked
+      WHERE asked.workspace_id = i.workspace_id AND asked.recipient_type = i.recipient_type
+        AND asked.recipient_id = i.recipient_id AND asked.issue_id = i.issue_id
+        AND asked.archived = false AND asked.request_state = 'open'))
 RETURNING *;
 
 -- name: DeleteInboxGroup :execrows
@@ -230,7 +238,8 @@ RETURNING *;
 -- only in the selected view, so older siblings cannot bring the row back and
 -- deleting an active row does not erase its archived history. An open
 -- request is a row of its own (inbox.IsOpenRequest) and is never deleted; an
--- answered one belongs to its issue's group (KYRO-359).
+-- answered or closed one belongs to its issue's group, but stays while the
+-- issue still has an open request for the recipient (KYRO-359).
 WITH target AS (
     SELECT selected.* FROM inbox_item selected
     WHERE selected.id = $1 AND selected.workspace_id = $2
@@ -244,15 +253,27 @@ WHERE item.workspace_id = target.workspace_id
   AND item.archived = target.archived
   AND (item.id = target.id
        OR (item.issue_id = target.issue_id
-           AND item.request_state IS DISTINCT FROM 'open'));
+           AND item.request_state IS DISTINCT FROM 'open'))
+  AND (item.request_state IS NULL OR NOT EXISTS (
+      SELECT 1 FROM inbox_item asked
+      WHERE asked.workspace_id = item.workspace_id AND asked.recipient_type = item.recipient_type
+        AND asked.recipient_id = item.recipient_id AND asked.issue_id = item.issue_id
+        AND asked.archived = false AND asked.request_state = 'open'));
 
 -- name: ArchiveInboxByIssue :execrows
 -- The issue's group: an open request is a row of its own (inbox.IsOpenRequest), so
 -- the issue-level archive (a row's siblings, archiving when you handle an
--- issue) leaves it. An answered request is one of the group (KYRO-359).
-UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND request_state IS DISTINCT FROM 'open';
+-- issue) leaves it. An answered or closed request is one of the group, but
+-- stays while the issue still has an open request for the recipient: it is
+-- part of the issue's running list of questions (KYRO-359).
+UPDATE inbox_item i SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.issue_id = $4 AND i.archived = false
+  AND i.request_state IS DISTINCT FROM 'open'
+  AND (i.request_state IS NULL OR NOT EXISTS (
+      SELECT 1 FROM inbox_item asked
+      WHERE asked.workspace_id = i.workspace_id AND asked.recipient_type = i.recipient_type
+        AND asked.recipient_id = i.recipient_id AND asked.issue_id = i.issue_id
+        AND asked.archived = false AND asked.request_state = 'open'));
 
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main

@@ -9,6 +9,17 @@ export function isOpenRequest(item: Partial<Pick<InboxItem, "request_state">>): 
   return item.request_state === "open";
 }
 
+/**
+ * Which notifications an archive leaves: open requests, and, while an issue
+ * still has one, its answered and closed requests, which are its running list
+ * of questions (KYRO-359). `items` is the live Inbox. Mirrors the server's
+ * archive queries.
+ */
+export function inboxArchiveKeeps(items: readonly InboxItem[]): (item: InboxItem) => boolean {
+  const asking = new Set(items.filter(isOpenRequest).map((item) => item.issue_id));
+  return (item) => isOpenRequest(item) || (!!item.request_state && !!item.issue_id && asking.has(item.issue_id));
+}
+
 /** Which part of the live Inbox a list shows: open requests, or every other row. */
 export type InboxSplit = "requests" | "updates";
 

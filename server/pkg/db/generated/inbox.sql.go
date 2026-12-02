@@ -105,9 +105,14 @@ func (q *Queries) ArchiveCompletedInbox(ctx context.Context, arg ArchiveComplete
 }
 
 const archiveInboxByIssue = `-- name: ArchiveInboxByIssue :execrows
-UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND request_state IS DISTINCT FROM 'open'
+UPDATE inbox_item i SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND i.issue_id = $4 AND i.archived = false
+  AND i.request_state IS DISTINCT FROM 'open'
+  AND (i.request_state IS NULL OR NOT EXISTS (
+      SELECT 1 FROM inbox_item asked
+      WHERE asked.workspace_id = i.workspace_id AND asked.recipient_type = i.recipient_type
+        AND asked.recipient_id = i.recipient_id AND asked.issue_id = i.issue_id
+        AND asked.archived = false AND asked.request_state = 'open'))
 `
 
 type ArchiveInboxByIssueParams struct {
@@ -119,7 +124,9 @@ type ArchiveInboxByIssueParams struct {
 
 // The issue's group: an open request is a row of its own (inbox.IsOpenRequest), so
 // the issue-level archive (a row's siblings, archiving when you handle an
-// issue) leaves it. An answered request is one of the group (KYRO-359).
+// issue) leaves it. An answered or closed request is one of the group, but
+// stays while the issue still has an open request for the recipient: it is
+// part of the issue's running list of questions (KYRO-359).
 func (q *Queries) ArchiveInboxByIssue(ctx context.Context, arg ArchiveInboxByIssueParams) (int64, error) {
 	result, err := q.db.Exec(ctx, archiveInboxByIssue,
 		arg.WorkspaceID,
@@ -172,14 +179,22 @@ func (q *Queries) ArchiveInboxByIssueAndType(ctx context.Context, arg ArchiveInb
 }
 
 const archiveInboxItem = `-- name: ArchiveInboxItem :one
-UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
-WHERE id = $1 AND request_state IS DISTINCT FROM 'open'
+UPDATE inbox_item i SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
+WHERE i.id = $1 AND i.request_state IS DISTINCT FROM 'open'
+  AND (i.request_state IS NULL OR NOT EXISTS (
+      SELECT 1 FROM inbox_item asked
+      WHERE asked.workspace_id = i.workspace_id AND asked.recipient_type = i.recipient_type
+        AND asked.recipient_id = i.recipient_id AND asked.issue_id = i.issue_id
+        AND asked.archived = false AND asked.request_state = 'open'))
 RETURNING id, workspace_id, recipient_type, recipient_id, type, severity, issue_id, title, body, read, archived, created_at, actor_type, actor_id, details, section, snoozed_until, snoozed_at, returned_at, request_state, request_answer, request_closed_at
 `
 
 // Archiving ends a snooze (MUL-9333), on every archive path below: a row
 // restored later must not come back still hidden. No archive path touches an
 // open request (inbox.IsRequest): it stays until it is answered or closed.
+// While the issue still has an open request for the recipient, its answered
+// and closed requests stay too: they are its running list of questions
+// (KYRO-359). No row when the item is kept.
 func (q *Queries) ArchiveInboxItem(ctx context.Context, id pgtype.UUID) (InboxItem, error) {
 	row := q.db.QueryRow(ctx, archiveInboxItem, id)
 	var i InboxItem
@@ -559,6 +574,11 @@ WHERE item.workspace_id = target.workspace_id
   AND (item.id = target.id
        OR (item.issue_id = target.issue_id
            AND item.request_state IS DISTINCT FROM 'open'))
+  AND (item.request_state IS NULL OR NOT EXISTS (
+      SELECT 1 FROM inbox_item asked
+      WHERE asked.workspace_id = item.workspace_id AND asked.recipient_type = item.recipient_type
+        AND asked.recipient_id = item.recipient_id AND asked.issue_id = item.issue_id
+        AND asked.archived = false AND asked.request_state = 'open'))
 `
 
 type DeleteInboxGroupParams struct {
@@ -571,7 +591,8 @@ type DeleteInboxGroupParams struct {
 // only in the selected view, so older siblings cannot bring the row back and
 // deleting an active row does not erase its archived history. An open
 // request is a row of its own (inbox.IsOpenRequest) and is never deleted; an
-// answered one belongs to its issue's group (KYRO-359).
+// answered or closed one belongs to its issue's group, but stays while the
+// issue still has an open request for the recipient (KYRO-359).
 func (q *Queries) DeleteInboxGroup(ctx context.Context, arg DeleteInboxGroupParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteInboxGroup, arg.ID, arg.WorkspaceID, arg.RecipientID)
 	if err != nil {

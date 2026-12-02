@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
@@ -493,15 +495,20 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// An open request is never archived; its issue's other rows still are.
+	// An open request is never archived; its issue's other rows still are. A
+	// request in the issue's running list of questions is kept too
+	// (ArchiveInboxItem returns no row).
 	item, count := prev, int64(0)
 	if !inbox.IsOpenRequest(prev) {
 		archived, err := h.Queries.ArchiveInboxItem(r.Context(), prev.ID)
-		if err != nil {
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
 			writeError(w, http.StatusInternalServerError, "failed to archive")
 			return
+		default:
+			item, count = archived, changedCount(!prev.Archived)
 		}
-		item, count = archived, changedCount(!prev.Archived)
 	}
 	// Archive all sibling inbox items for the same issue (issue-level archive),
 	// unless the row is an open request.
