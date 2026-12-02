@@ -271,6 +271,7 @@
     "undo_item": "Deshacer {{label}}"
   },
   "request": {
-    "answered": "Respondido: {{answer}}"
+    "answered": "Respondido: {{answer}}",
+    "closed": "Cerrada"
   }
 }

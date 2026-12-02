@@ -71,7 +71,7 @@ import {
   AlarmClock,
 } from "@multica/ui/icons";
 import type { InboxBulkArchiveResult, InboxItem } from "@multica/core/types";
-import { isOpenRequest, matchesInboxSplit } from "@multica/core/inbox/requests";
+import { inboxQuestionList, isOpenRequest, matchesInboxSplit } from "@multica/core/inbox/requests";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -195,6 +195,12 @@ export function InboxPage() {
   // An empty list is not an empty Inbox then.
   const liveFailed = !isArchivedView && inboxListLoad(inboxQuery) === "failed";
   const items = useMemo(() => deduplicateInboxItems(rawItems), [rawItems]);
+  // The selected "Needs you" row lists every question it stands for.
+  const selectedQuestions = useMemo(() => {
+    if (split !== "requests" || !selectedKey) return undefined;
+    const questions = inboxQuestionList(allItems, selectedKey);
+    return questions.length > 1 ? questions : undefined;
+  }, [allItems, split, selectedKey]);
   // The filters read every notification of an issue, not just its newest.
   const activeRows = useMemo(() => rawItems.filter((item) => !item.archived), [rawItems]);
   const archived = useArchivedInboxRows(wsId, isArchivedView);
@@ -1010,6 +1016,7 @@ export function InboxPage() {
         items={visibleItems}
         view={view}
         selectedKey={selectedKey}
+        selectedQuestions={selectedQuestions}
         onLoadMore={isArchivedView && archiveQuery.hasNextPage ? loadNextArchivedPage : undefined}
         loadingMore={archiveQuery.isFetchingNextPage}
         loadMoreError={archiveQuery.isFetchNextPageError}

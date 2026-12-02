@@ -1,13 +1,13 @@
 import type { InboxItem, SnoozedInboxIssue } from "../types";
-import { ownsInboxRow } from "./requests";
 import { isInboxItemSnoozed } from "./snooze";
 
 /**
- * A row's group key: its issue, or the notification itself when it has none
- * or is a row of its own (`ownsInboxRow`).
+ * A row's group key: its issue, or the notification itself when it has none.
+ * An issue's open requests share one "Needs you" row, and its other
+ * notifications, answered requests included, one "Updates" row (KYRO-359).
  */
-export function inboxRowKey(item: Pick<InboxItem, "issue_id" | "id"> & Partial<Pick<InboxItem, "request_state">>): string {
-  return ownsInboxRow(item) ? item.id : (item.issue_id ?? item.id);
+export function inboxRowKey(item: Pick<InboxItem, "issue_id" | "id">): string {
+  return item.issue_id ?? item.id;
 }
 
 /** The open notification's row as a list last showed it, and its place there. */

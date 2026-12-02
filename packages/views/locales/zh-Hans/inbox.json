@@ -260,6 +260,7 @@
     "undo_item": "撤销 {{label}}"
   },
   "request": {
-    "answered": "已回答：{{answer}}"
+    "answered": "已回答：{{answer}}",
+    "closed": "已关闭"
   }
 }

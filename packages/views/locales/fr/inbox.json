@@ -271,6 +271,7 @@
     "undo_item": "Annuler {{label}}"
   },
   "request": {
-    "answered": "Répondu : {{answer}}"
+    "answered": "Répondu : {{answer}}",
+    "closed": "Fermée"
   }
 }

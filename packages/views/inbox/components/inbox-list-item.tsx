@@ -22,6 +22,7 @@ import {
 import { useInboxContextMenu } from "./inbox-context-menu";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { InboxRowMenu } from "./inbox-row-menu";
+import { InboxQuestionList } from "./inbox-question-list";
 import { handleRowActivationKey } from "../../common/row-actions-menu";
 import { useT } from "../../i18n";
 import { paths, useWorkspaceSlug } from "@multica/core/paths";
@@ -48,12 +49,15 @@ export function InboxListItem({
   item,
   view,
   isSelected,
+  questions,
   onClick,
   onAction,
 }: {
   item: InboxItem;
   view: InboxView;
   isSelected: boolean;
+  /** The selected "Needs you" row's questions, listed under it. */
+  questions?: readonly InboxItem[];
   onClick: () => void;
   // Archive in the main list, unarchive in the archived one — the row action is
   // always the reversal of the current view, so the two lists share this row.
@@ -241,6 +245,7 @@ export function InboxListItem({
             </span>
           </div>
         </div>
+        {questions && <InboxQuestionList questions={questions} className="mt-1.5" />}
       </div>
     </div>
   );

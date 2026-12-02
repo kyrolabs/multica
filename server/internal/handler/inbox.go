@@ -504,8 +504,8 @@ func (h *Handler) ArchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 		item, count = archived, changedCount(!prev.Archived)
 	}
 	// Archive all sibling inbox items for the same issue (issue-level archive),
-	// unless the row is one of its own (an open or answered request).
-	if item.IssueID.Valid && !inbox.OwnRow(prev) {
+	// unless the row is an open request.
+	if item.IssueID.Valid && !inbox.IsOpenRequest(prev) {
 		siblings, _ := h.Queries.ArchiveInboxByIssue(r.Context(), db.ArchiveInboxByIssueParams{
 			WorkspaceID:   item.WorkspaceID,
 			RecipientType: item.RecipientType,
@@ -550,8 +550,8 @@ func (h *Handler) UnarchiveInboxItem(w http.ResponseWriter, r *http.Request) {
 
 	count := changedCount(prev.Archived)
 	// Restore all sibling inbox items for the same issue (issue-level restore),
-	// unless the row is one of its own (an answered request).
-	if item.IssueID.Valid && !inbox.OwnRow(prev) {
+	// unless the row is an open request.
+	if item.IssueID.Valid && !inbox.IsOpenRequest(prev) {
 		siblings, _ := h.Queries.UnarchiveInboxByIssue(r.Context(), db.UnarchiveInboxByIssueParams{
 			WorkspaceID:   item.WorkspaceID,
 			RecipientType: item.RecipientType,

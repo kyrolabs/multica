@@ -260,6 +260,7 @@
     "undo_item": "{{label}} を元に戻す"
   },
   "request": {
-    "answered": "回答済み: {{answer}}"
+    "answered": "回答済み: {{answer}}",
+    "closed": "クローズ済み"
   }
 }

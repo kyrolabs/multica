@@ -470,68 +470,48 @@ func TestRequestBackfillAtUpgrade(t *testing.T) {
 	}
 }
 
-// An answered request is a row of its own: archiving its issue's update (or
-// archiving when you handle the issue) leaves it, and archiving it takes only
-// itself.
-func TestAnsweredRequestOutlivesIssueArchive(t *testing.T) {
+// KYRO-359: an answered request is one of its issue's updates: archiving the
+// issue's row takes it too, while an open request on the issue stays.
+func TestAnsweredRequestJoinsIssueArchive(t *testing.T) {
 	f := newRequestFixture(t)
 	answered := f.row(t, "mentioned", "answered", true, `{"mention_via":"member"}`)
+	open := f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
 	thanks := f.row(t, "new_comment", "", false, "")
-	archive := func(id string) {
-		req := inboxRequest(http.MethodPost, "/api/inbox/"+id+"/archive", f.workspaceID)
-		testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", id)).Want(http.StatusOK)
-	}
-	archive(thanks)
-	if archived(t, answered) {
-		t.Fatal("archiving the later update archived the answer")
-	}
-	if _, err := testHandler.Queries.ArchiveInboxByIssue(context.Background(), db.ArchiveInboxByIssueParams{
-		WorkspaceID: parseUUID(f.workspaceID), RecipientType: "member", RecipientID: parseUUID(testUserID), IssueID: parseUUID(f.issueID),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if archived(t, answered) {
-		t.Fatal("the automatic archive took the answer")
-	}
-	other := f.row(t, "new_comment", "", false, "")
-	archive(answered)
-	if !archived(t, answered) || archived(t, other) {
-		t.Fatalf("archiving the answer: answer archived=%v, update archived=%v", archived(t, answered), archived(t, other))
+	req := inboxRequest(http.MethodPost, "/api/inbox/"+thanks+"/archive", f.workspaceID)
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ArchiveInboxItem), withURLParam(req, "id", thanks)).Want(http.StatusOK)
+	if !archived(t, answered) || archived(t, open) {
+		t.Fatalf("archiving the issue's row: answer archived=%v, open request archived=%v; want true/false", archived(t, answered), archived(t, open))
 	}
 }
 
-// An archived answer stays reachable in the Archived list next to an open
-// request on its issue, opens by its own id, and restores alone.
-func TestArchivedAnswerIsItsOwnGroup(t *testing.T) {
+// KYRO-359: an archived answer is listed in its issue's group, next to an
+// open request on the issue, and restoring the group brings it back.
+func TestArchivedAnswerJoinsItsIssueGroup(t *testing.T) {
 	f := newRequestFixture(t)
 	answered := f.row(t, "mentioned", "answered", true, `{"mention_via":"member"}`)
 	f.row(t, "mentioned", "open", false, `{"mention_via":"member"}`)
 	archivedUpdate := f.row(t, "new_comment", "", true, "")
 	dbfx.Exec(t, `UPDATE inbox_item SET archived = true WHERE id = ANY($1::uuid[])`, []string{answered, archivedUpdate})
 
-	ids := func(path string) map[string]bool {
-		var page struct {
-			Items []InboxItemResponse `json:"items"`
-		}
-		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, path, f.workspaceID)).
-			Want(http.StatusOK).JSON(&page)
-		out := map[string]bool{}
-		for _, item := range page.Items {
-			out[item.ID] = true
-		}
-		return out
+	var page struct {
+		Items []InboxItemResponse `json:"items"`
 	}
-	if got := ids("/api/inbox/archived/page"); !got[answered] || !got[archivedUpdate] {
-		t.Fatalf("archived page = %v, want the answer and the update as two groups", got)
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListArchivedInboxPage), inboxRequest(http.MethodGet, "/api/inbox/archived/page", f.workspaceID)).
+		Want(http.StatusOK).JSON(&page)
+	groups := map[string]bool{}
+	for _, item := range page.Items {
+		if item.IssueID != nil {
+			groups[*item.IssueID] = true
+		}
 	}
-	if got := ids("/api/inbox/archived/page?group_id=" + answered); !got[answered] || len(got) != 1 {
-		t.Fatalf("lookup by the answer's id = %v, want only the answer", got)
+	if len(groups) != 1 || !groups[f.issueID] {
+		t.Fatalf("archived page groups = %v, want the one issue", groups)
 	}
 
 	req := inboxRequest(http.MethodPost, "/api/inbox/"+answered+"/unarchive", f.workspaceID)
 	testutil.Call(t, inboxWorkspaceHandler(testHandler.UnarchiveInboxItem), withURLParam(req, "id", answered)).Want(http.StatusOK)
-	if archived(t, answered) || !archived(t, archivedUpdate) {
-		t.Fatalf("restore: answer archived=%v, update archived=%v; want only the answer back", archived(t, answered), archived(t, archivedUpdate))
+	if archived(t, answered) || archived(t, archivedUpdate) {
+		t.Fatalf("restore: answer archived=%v, update archived=%v; want the whole group back", archived(t, answered), archived(t, archivedUpdate))
 	}
 }
 

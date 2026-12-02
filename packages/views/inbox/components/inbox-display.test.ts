@@ -172,10 +172,9 @@ describe("inboxRowHref", () => {
   it("opens an issue's notification on the Inbox page, keyed by the issue, on the tab it is listed in", () => {
     expect(inboxRowHref(p, item({ issue_identifier: "MUL-7", details: { comment_id: "c-1" } }), "inbox"))
       .toBe("/acme/inbox?issue=issue-1");
-    // A request is a row of its own, keyed by its id.
-    expect(inboxRowHref(p, item({ request_state: "open" }))).toBe("/acme/inbox?issue=inbox-1");
-    // An answered request is its own row on Updates, so a later update cannot hide it.
-    expect(inboxRowHref(p, item({ request_state: "answered" }))).toBe("/acme/inbox?view=updates&issue=inbox-1");
+    // An issue's open requests share its "Needs you" row; an answered one is one of its updates.
+    expect(inboxRowHref(p, item({ request_state: "open" }))).toBe("/acme/inbox?issue=issue-1");
+    expect(inboxRowHref(p, item({ request_state: "answered" }))).toBe("/acme/inbox?view=updates&issue=issue-1");
   });
 
   it("opens an issue-less notification by its own id, on the tab it is listed in", () => {

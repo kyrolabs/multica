@@ -126,9 +126,10 @@ RETURNING *;
 
 -- name: CountOpenInboxRequests :one
 -- The open requests a bulk archive left in place, counted as the list shows
--- them: snoozed ones are out of the inbox until they come back, and rows in
--- projects the caller cannot see (hidden_project_ids) are not counted.
-SELECT count(*) FROM inbox_item i
+-- them: one per issue (KYRO-359), snoozed ones are out of the inbox until they
+-- come back, and rows in projects the caller cannot see (hidden_project_ids)
+-- are not counted.
+SELECT count(DISTINCT COALESCE(i.issue_id, i.id)) FROM inbox_item i
 WHERE i.workspace_id = sqlc.arg('workspace_id')
   AND i.recipient_type = 'member' AND i.recipient_id = sqlc.arg('recipient_id')
   AND i.archived = false AND i.request_state = 'open'

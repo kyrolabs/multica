@@ -115,6 +115,8 @@ export function useFilteredInboxRows(
     load: inboxListLoad(query),
     retry: () => void query.refetch(),
     retrying: query.isFetching,
+    /** Every active notification, of both splits. */
+    active,
     notifications,
     filtered: inboxFilterCount(filters) > 0,
     priorityFilterSupport,

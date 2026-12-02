@@ -140,7 +140,7 @@ describe("GuestWorkPanel", () => {
   it("opens a notification on the Inbox page and keeps its row lit", async () => {
     renderPanel("/acme/inbox", [NOTIFICATION]);
     fireEvent.click(await within(inInbox()).findByRole("link", { name: INBOX_ROW_NAME }));
-    expect(screen.getByTestId("pathname")).toHaveTextContent(`/acme/inbox?issue=${NOTIFICATION.id}`);
+    expect(screen.getByTestId("pathname")).toHaveTextContent(`/acme/inbox?issue=${ISSUE.id}`);
     await waitFor(() =>
       expect(within(inInbox()).getByRole("link", { name: INBOX_ROW_NAME })).toHaveAttribute("aria-current", "page"),
     );

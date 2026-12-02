@@ -367,8 +367,8 @@ describe("InboxPage", () => {
   it("opens an open request at its question", () => {
     reset();
     layout.width = PHONE;
-    // A request is a row of its own, keyed by its id.
-    searchParams = new URLSearchParams("issue=ask");
+    // The issue's "Needs you" row, keyed by the issue.
+    searchParams = new URLSearchParams("issue=issue-1");
     listData.active = [item({ id: "ask", type: "mentioned", request_state: "open", details: { comment_id: "question" } })];
     render(<InboxPage />);
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBe("question");

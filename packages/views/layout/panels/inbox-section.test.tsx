@@ -448,15 +448,28 @@ describe("InboxSection", () => {
     expect(state.archive).toHaveBeenCalledWith("n1");
   });
 
-  it("lists two questions on one issue as two rows, each opening on its own", () => {
+  it("lists an issue's questions as one row, with every question under it once open (KYRO-359)", () => {
     useInboxSelectionStore.setState({ sectionTabByWorkspace: { "ws-1": "inbox" } });
-    const { nav } = renderSection([
-      item({ id: "q1", issue_id: "issue-a", title: "Same issue", request_state: "open" }),
-      item({ id: "q2", issue_id: "issue-a", title: "Same issue", request_state: "open", created_at: "2026-11-09T08:00:00Z" }),
+    const questions = [
+      item({ id: "q1", issue_id: "issue-a", type: "mentioned", body: "approve the text?", request_state: "answered", request_answer: "yes", created_at: "2026-11-09T07:00:00Z", request_closed_at: "2026-11-09T09:00:00Z" }),
+      item({ id: "q2", issue_id: "issue-a", type: "mentioned", body: "and the date?", request_state: "open", created_at: "2026-11-09T08:00:00Z" }),
+      item({ id: "q3", issue_id: "issue-a", type: "mentioned", body: "and the price?", request_state: "open", created_at: "2026-11-09T08:30:00Z" }),
+    ];
+    const { nav } = renderSection(questions);
+    expect(rows()).toHaveLength(1);
+    expect(document.querySelector("[data-inbox-questions]")).toBeNull();
+    fireEvent.click(within(rows()[0]!).getByRole("link"));
+    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=issue-a");
+    cleanup();
+
+    renderSection(questions, "issue-a", "/acme/inbox?issue=issue-a");
+    expect(rows()).toHaveLength(1);
+    const listed = Array.from(document.querySelectorAll("[data-inbox-questions] li"));
+    expect(listed.map((li) => [li.getAttribute("data-request-state"), li.textContent])).toEqual([
+      ["answered", "approve the text?Answered: yes"],
+      ["open", "and the date?"],
+      ["open", "and the price?"],
     ]);
-    expect(rows()).toHaveLength(2);
-    fireEvent.click(within(rows()[1]!).getByRole("link"));
-    expect(nav.push).toHaveBeenCalledWith("/acme/inbox?issue=q2");
   });
 
   it("offers no Archive on an open request: it stays until answered", () => {

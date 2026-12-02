@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InboxItem } from "../types";
 import { groupInboxRows } from "./group";
 import { inboxRowKey } from "./open-row";
-import { isOpenRequest, matchesInboxSplit, ownsInboxRow } from "./requests";
+import { inboxQuestionList, isOpenRequest, matchesInboxSplit } from "./requests";
 
 describe("inbox requests", () => {
   it("lists only open requests on Needs you, and every other row on Updates", () => {
@@ -15,21 +15,63 @@ describe("inbox requests", () => {
   });
 });
 
-describe("rows of their own", () => {
-  const row = (id: string, request_state: InboxItem["request_state"], created_at: string): InboxItem =>
-    ({ id, issue_id: "issue-1", request_state, created_at, archived: false }) as InboxItem;
+describe("one row per issue (KYRO-359)", () => {
+  const row = (
+    id: string,
+    request_state: InboxItem["request_state"],
+    created_at: string,
+    request_closed_at: string | null = null,
+  ): InboxItem => ({ id, issue_id: "issue-1", request_state, created_at, request_closed_at, archived: false }) as InboxItem;
+  const ids = (items: InboxItem[]) => items.map((item) => item.id);
+  const needsYou = (items: InboxItem[]) => groupInboxRows(items.filter((item) => matchesInboxSplit(item, "requests")));
 
-  it("lists each open request on an issue as its own row, and keeps an answer apart from later updates", () => {
-    const groups = groupInboxRows([
-      row("q1", "open", "2026-11-29T08:00:00Z"),
-      row("q2", "open", "2026-11-29T09:00:00Z"),
-      row("answered", "answered", "2026-11-29T07:00:00Z"),
-      row("thanks", null, "2026-11-29T10:00:00Z"),
-      row("report", null, "2026-11-29T06:00:00Z"),
+  it("keeps an issue's questions in one row and one running list until the last one closes", () => {
+    const asked = [
+      row("q1", "open", "2026-12-02T08:00:00Z"),
+      row("q2", "open", "2026-12-02T09:00:00Z"),
+      row("q3", "open", "2026-12-02T10:00:00Z"),
+      row("update", null, "2026-12-02T11:00:00Z"),
+    ];
+    expect(needsYou(asked).map(ids)).toEqual([["q3", "q2", "q1"]]);
+    expect(ids(inboxQuestionList(asked, "issue-1"))).toEqual(["q1", "q2", "q3"]);
+
+    // Two answered: the row stays, with one open, and the list marks the answers.
+    const twoAnswered = [
+      row("q1", "answered", "2026-12-02T08:00:00Z", "2026-12-02T12:00:00Z"),
+      row("q2", "answered", "2026-12-02T09:00:00Z", "2026-12-02T12:05:00Z"),
+      row("q3", "open", "2026-12-02T10:00:00Z"),
+      row("update", null, "2026-12-02T11:00:00Z"),
+    ];
+    expect(needsYou(twoAnswered).map(ids)).toEqual([["q3"]]);
+    expect(inboxQuestionList(twoAnswered, "issue-1").map((item) => [item.id, item.request_state])).toEqual([
+      ["q1", "answered"],
+      ["q2", "answered"],
+      ["q3", "open"],
     ]);
-    expect(groups.map((group) => group.map((item) => item.id))).toEqual([["q1"], ["q2"], ["answered"], ["thanks", "report"]]);
-    expect(inboxRowKey(row("q1", "open", ""))).toBe("q1");
-    expect(inboxRowKey(row("closed", "closed", ""))).toBe("issue-1");
-    expect(ownsInboxRow({ request_state: "answered" })).toBe(true);
+    // The answers join the issue's one Updates row.
+    expect(groupInboxRows(twoAnswered.filter((item) => matchesInboxSplit(item, "updates"))).map(ids)).toEqual([
+      ["update", "q2", "q1"],
+    ]);
+
+    // The last answer: the row leaves Needs you and the list ends.
+    const allAnswered = twoAnswered.map((item) =>
+      item.id === "q3" ? { ...item, request_state: "answered" as const, request_closed_at: "2026-12-02T12:10:00Z" } : item,
+    );
+    expect(needsYou(allAnswered)).toEqual([]);
+    expect(inboxQuestionList(allAnswered, "issue-1")).toEqual([]);
+    expect(inboxRowKey(row("q1", "open", ""))).toBe("issue-1");
+  });
+
+  it("orders questions asked in the same second by their time-ordered ids", () => {
+    const items = [row("01b", "open", "2026-12-02T08:00:00Z"), row("01a", "open", "2026-12-02T08:00:00Z")];
+    expect(ids(inboxQuestionList(items, "issue-1"))).toEqual(["01a", "01b"]);
+  });
+
+  it("starts a new list after the last one ended", () => {
+    const items = [
+      row("old", "answered", "2026-12-01T08:00:00Z", "2026-12-01T09:00:00Z"),
+      row("new", "open", "2026-12-02T08:00:00Z"),
+    ];
+    expect(ids(inboxQuestionList(items, "issue-1"))).toEqual(["new"]);
   });
 });

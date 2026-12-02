@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { isOpenRequest, ownsInboxRow } from "./requests";
+import { isOpenRequest } from "./requests";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import { inboxKeys, mapArchivedInboxCache, patchArchivedInboxCaches, type ArchivedInboxCache } from "./queries";
@@ -151,13 +151,13 @@ export function useArchiveInbox() {
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
-      // Archive the row's group: its issue's items, or only itself when it is
-      // a row of its own. An open request is never archived.
+      // Archive the row's group: its issue's items. An open request is never
+      // archived, and archiving one archives nothing.
       const target = prev?.find((i) => i.id === id);
-      const issueId = target && !ownsInboxRow(target) ? target.issue_id : null;
+      const issueId = target && !isOpenRequest(target) ? target.issue_id : null;
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
         old?.map((item) =>
-          (item.id === id || (issueId && item.issue_id === issueId && !ownsInboxRow(item))) && !isOpenRequest(item)
+          (item.id === id || (issueId && item.issue_id === issueId)) && !isOpenRequest(item)
             ? { ...item, archived: true }
             : item,
         ),
@@ -202,17 +202,16 @@ export function useUnarchiveInbox() {
     onMutate: async (id) => {
       await qc.cancelQueries({ queryKey: inboxKeys.archived(wsId) });
       // Resolve the group once across every page and deep-link cache.
-      // A row of its own (an answered request) is restored alone.
       let issueId: string | null | undefined;
       for (const [, data] of qc.getQueriesData<ArchivedInboxCache>({ queryKey: inboxKeys.archived(wsId) })) {
         if (data) mapArchivedInboxCache(data, (items) => {
           const target = items.find((item) => item.id === id);
-          if (target) issueId ??= ownsInboxRow(target) ? null : target.issue_id;
+          if (target) issueId ??= target.issue_id;
           return items;
         });
       }
       const prev = patchArchivedInboxCaches(qc, wsId, (items) => items.map((item) =>
-        item.id === id || (issueId && item.issue_id === issueId && !ownsInboxRow(item)) ? { ...item, archived: false } : item));
+        item.id === id || (issueId && item.issue_id === issueId) ? { ...item, archived: false } : item));
       return { prev };
     },
     onError: (_err, _id, ctx) => {
@@ -273,7 +272,7 @@ export function useUnsubscribeArchiveInbox(callbacks: UnsubscribeArchiveCallback
       await qc.cancelQueries({ queryKey: inboxKeys.list(wsId) });
       const prev = qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId));
       qc.setQueryData<InboxItem[]>(inboxKeys.list(wsId), (old) =>
-        old?.map((item) => (item.issue_id === issueId && !ownsInboxRow(item) ? { ...item, archived: true } : item)),
+        old?.map((item) => (item.issue_id === issueId && !isOpenRequest(item) ? { ...item, archived: true } : item)),
       );
       return { prev };
     },

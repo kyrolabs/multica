@@ -40,7 +40,7 @@ import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inb
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useWorkspacePaths } from "@multica/core/paths";
 import type { InboxBulkArchiveResult, InboxItem, SnoozedInboxIssue } from "@multica/core/types";
-import { isOpenRequest } from "@multica/core/inbox/requests";
+import { inboxQuestionList, isOpenRequest } from "@multica/core/inbox/requests";
 import { AppLink, useNavigation } from "../../navigation";
 import { useLocale, useT } from "../../i18n";
 import { INBOX_TYPE_ICONS } from "../../inbox/components/inbox-filter-options";
@@ -78,6 +78,7 @@ import { InboxSnoozeMenu } from "../../inbox/components/inbox-snooze-menu";
 import { useInboxSnooze } from "../../inbox/components/use-inbox-snooze";
 import { useFilteredInboxRows } from "../../inbox/components/use-filtered-inbox-rows";
 import { useInboxIssuePrefetch } from "../../inbox/components/use-inbox-issue-prefetch";
+import { InboxQuestionList } from "../../inbox/components/inbox-question-list";
 import { useTimeAgo } from "../../inbox/components/inbox-list-item";
 import { useInboxUnsubscribable, useUnsubscribeArchive } from "../../inbox/components/use-unsubscribe-archive";
 import {
@@ -419,6 +420,11 @@ export function InboxSection({
     () => deduplicateInboxItems(list.notifications).length,
     [list.notifications],
   );
+  // The open "Needs you" row lists every question it stands for.
+  const openQuestions = useMemo(
+    () => (openRowKey ? inboxQuestionList(list.active, openRowKey) : []),
+    [list.active, openRowKey],
+  );
   const renderRow = (item: InboxItem, measure?: RowMeasure) => (
     <InboxRow
       key={item.id}
@@ -429,6 +435,11 @@ export function InboxSection({
       measureRef={measure?.ref}
       href={inboxRowHref(p, item)}
       active={!!openRowKey && inboxRowKey(item) === openRowKey}
+      questions={
+        openRowKey && inboxRowKey(item) === openRowKey && isOpenRequest(item) && openQuestions.length > 1
+          ? openQuestions
+          : undefined
+      }
       compact={compact}
       kept={list.kept?.item.id === item.id ? keptText.line(list.kept, keptAgents) : null}
       settled={list.kept?.item.id === item.id && list.kept.reason !== "filtered"}
@@ -942,6 +953,7 @@ const InboxRow = memo(function InboxRow({
   measureRef,
   href,
   active,
+  questions,
   compact,
   kept,
   settled,
@@ -955,6 +967,8 @@ const InboxRow = memo(function InboxRow({
   measureRef?: Ref<HTMLLIElement>;
   href: string;
   active: boolean;
+  /** The open "Needs you" row's questions (`inboxQuestionList`), listed under it. */
+  questions?: readonly InboxItem[];
   /** One line (status, title, agents, dot or time) instead of the actor line under the title. */
   compact: boolean;
   /** Why the open row is kept in place (`keepOpenInboxRow`), in place of its actor line. */
@@ -1271,6 +1285,15 @@ const InboxRow = memo(function InboxRow({
       )}
     </>
   );
+  // The list goes below the row, outside the box its buttons are placed in.
+  const content = questions ? (
+    <>
+      <div className="relative">{rowChildren}</div>
+      <InboxQuestionList questions={questions} className="mb-1 ml-7 mr-2" />
+    </>
+  ) : (
+    rowChildren
+  );
 
   if (measureRef) {
     return (
@@ -1283,7 +1306,7 @@ const InboxRow = memo(function InboxRow({
         onPointerEnter={onPrefetch}
         onFocus={onPrefetch}
       >
-        {rowChildren}
+        {content}
       </li>
     );
   }
@@ -1306,7 +1329,7 @@ const InboxRow = memo(function InboxRow({
       onPointerEnter={onPrefetch}
       onFocus={onPrefetch}
     >
-      {rowChildren}
+      {content}
     </motion.li>
   );
 });

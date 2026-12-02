@@ -260,6 +260,7 @@
     "undo_item": "復原 {{label}}"
   },
   "request": {
-    "answered": "已回答：{{answer}}"
+    "answered": "已回答：{{answer}}",
+    "closed": "已關閉"
   }
 }

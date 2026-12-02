@@ -58,6 +58,7 @@ export function InboxList({
   emptyLabel,
   emptyAction,
   scrollRestoration = true,
+  selectedQuestions,
 }: {
   items: InboxItem[];
   view: InboxView;
@@ -74,6 +75,8 @@ export function InboxList({
    * nor be captured as that route's `list` scroll offset.
    */
   scrollRestoration?: boolean;
+  /** The selected "Needs you" row's questions (`inboxQuestionList`), listed under it. */
+  selectedQuestions?: readonly InboxItem[];
 }) {
   const { t } = useT("inbox");
   // Virtuoso's `customScrollParent` wants the actual HTMLElement, not a ref.
@@ -202,6 +205,7 @@ export function InboxList({
       item={item}
       view={view}
       isSelected={inboxRowKey(item) === selectedKey}
+      questions={inboxRowKey(item) === selectedKey ? selectedQuestions : undefined}
       onClick={() => selectItem(item)}
       onAction={() => onAction(item.id)}
     />

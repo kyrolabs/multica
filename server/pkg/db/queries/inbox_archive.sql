@@ -11,7 +11,7 @@
 -- notification_types matches exact types, for callers such as the CLI that
 -- filter by one type rather than a type group.
 WITH base AS MATERIALIZED (
-    SELECT i.id, i.issue_id, CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id, i.created_at, i.read, i.type,
+    SELECT i.id, i.issue_id, CASE WHEN i.request_state = 'open' THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id, i.created_at, i.read, i.type,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
                WHEN i.type IN ('new_comment', 'reaction_added') THEN 'comment'
@@ -34,17 +34,16 @@ WITH base AS MATERIALIZED (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      AND (sqlc.narg(group_id)::uuid IS NULL OR CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END = sqlc.narg(group_id)::uuid)
-      -- An open or answered request is a group of its own (inbox.OwnRow):
+      AND (sqlc.narg(group_id)::uuid IS NULL OR CASE WHEN i.request_state = 'open' THEN i.id ELSE COALESCE(i.issue_id, i.id) END = sqlc.narg(group_id)::uuid)
+      -- An open request is a group of its own (inbox.IsOpenRequest):
       -- the issue's active rows do not hide it, nor does it hide them.
-      AND (i.issue_id IS NULL OR i.request_state IN ('open', 'answered') OR NOT EXISTS (
+      AND (i.issue_id IS NULL OR i.request_state = 'open' OR NOT EXISTS (
           SELECT 1 FROM inbox_item active
           WHERE active.workspace_id = i.workspace_id
             AND active.recipient_type = i.recipient_type
             AND active.recipient_id = i.recipient_id
             AND active.issue_id = i.issue_id AND active.archived = false
             AND active.request_state IS DISTINCT FROM 'open'
-            AND active.request_state IS DISTINCT FROM 'answered'
       ))
 ), newest AS (
     SELECT DISTINCT ON (group_id) base.*
@@ -119,7 +118,7 @@ LEFT JOIN LATERAL (
     WHERE i.issue_id IS NOT NULL AND a.issue_id = i.issue_id
       AND a.workspace_id = i.workspace_id AND a.recipient_type = i.recipient_type
       AND a.recipient_id = i.recipient_id AND a.archived = true
-      AND a.request_state IS DISTINCT FROM 'open' AND a.request_state IS DISTINCT FROM 'answered'
+      AND a.request_state IS DISTINCT FROM 'open'
       AND NULLIF(a.details->>'comment_id', '') IS NOT NULL
     ORDER BY a.created_at DESC, a.id DESC LIMIT 1
 ) anchor ON true
@@ -130,7 +129,7 @@ ORDER BY i.created_at DESC, i.id DESC;
 -- that value alone would show. Type and sender counts pick the newest
 -- notification of that value in each group, the row selecting it renders.
 WITH base AS MATERIALIZED (
-    SELECT i.id, i.issue_id, CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id, i.created_at, i.read,
+    SELECT i.id, i.issue_id, CASE WHEN i.request_state = 'open' THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id, i.created_at, i.read,
            CASE
                WHEN i.type = 'mentioned' THEN 'mention'
                WHEN i.type IN ('new_comment', 'reaction_added') THEN 'comment'
@@ -153,16 +152,15 @@ WITH base AS MATERIALIZED (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      -- An open or answered request is a group of its own (inbox.OwnRow):
+      -- An open request is a group of its own (inbox.IsOpenRequest):
       -- the issue's active rows do not hide it, nor does it hide them.
-      AND (i.issue_id IS NULL OR i.request_state IN ('open', 'answered') OR NOT EXISTS (
+      AND (i.issue_id IS NULL OR i.request_state = 'open' OR NOT EXISTS (
           SELECT 1 FROM inbox_item active
           WHERE active.workspace_id = i.workspace_id
             AND active.recipient_type = i.recipient_type
             AND active.recipient_id = i.recipient_id
             AND active.issue_id = i.issue_id AND active.archived = false
             AND active.request_state IS DISTINCT FROM 'open'
-            AND active.request_state IS DISTINCT FROM 'answered'
       ))
 ), notification_match AS MATERIALIZED (
     SELECT base.*,

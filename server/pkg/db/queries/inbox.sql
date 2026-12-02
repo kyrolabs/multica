@@ -58,7 +58,7 @@ LIMIT sqlc.arg('row_limit');
 -- the final selected ids, not copied for every archived notification scanned.
 WITH eligible_archived AS MATERIALIZED (
     SELECT i.id,
-           CASE WHEN i.request_state IN ('open', 'answered') THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id,
+           CASE WHEN i.request_state = 'open' THEN i.id ELSE COALESCE(i.issue_id, i.id) END AS group_id,
            i.created_at,
            i.details
     FROM inbox_item i
@@ -72,8 +72,8 @@ WITH eligible_archived AS MATERIALIZED (
       AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(
           (SELECT hidden_issue.project_id FROM issue hidden_issue WHERE hidden_issue.id = i.issue_id),
           '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
-      -- An open or answered request is a group of its own (inbox.OwnRow).
-      AND (i.issue_id IS NULL OR i.request_state IN ('open', 'answered') OR NOT EXISTS (
+      -- An open request is a group of its own (inbox.IsOpenRequest).
+      AND (i.issue_id IS NULL OR i.request_state = 'open' OR NOT EXISTS (
           SELECT 1
           FROM inbox_item active
           WHERE active.workspace_id = i.workspace_id
@@ -82,7 +82,6 @@ WITH eligible_archived AS MATERIALIZED (
             AND active.issue_id = i.issue_id
             AND active.archived = false
             AND active.request_state IS DISTINCT FROM 'open'
-            AND active.request_state IS DISTINCT FROM 'answered'
       ))
 ), newest_groups AS (
     SELECT DISTINCT ON (group_id)
@@ -229,10 +228,9 @@ RETURNING *;
 -- name: DeleteInboxGroup :execrows
 -- A visible inbox row groups notifications on an issue. Remove that group
 -- only in the selected view, so older siblings cannot bring the row back and
--- deleting an active row does not erase its archived history. An open or
--- answered request is a row of its own (inbox.OwnRow): deleting an update
--- leaves it, deleting an answered request removes only that row, and an
--- open request is never deleted.
+-- deleting an active row does not erase its archived history. An open
+-- request is a row of its own (inbox.IsOpenRequest) and is never deleted; an
+-- answered one belongs to its issue's group (KYRO-359).
 WITH target AS (
     SELECT selected.* FROM inbox_item selected
     WHERE selected.id = $1 AND selected.workspace_id = $2
@@ -246,19 +244,15 @@ WHERE item.workspace_id = target.workspace_id
   AND item.archived = target.archived
   AND (item.id = target.id
        OR (item.issue_id = target.issue_id
-           AND target.request_state IS DISTINCT FROM 'answered'
-           AND item.request_state IS DISTINCT FROM 'open'
-           AND item.request_state IS DISTINCT FROM 'answered'));
+           AND item.request_state IS DISTINCT FROM 'open'));
 
 -- name: ArchiveInboxByIssue :execrows
--- The issue's group: an open or answered request is a row of its own
--- (inbox.OwnRow), so the issue-level archive (a row's siblings, archiving
--- when you handle an issue) leaves it. An answered request stays in the inbox
--- until its own row is archived, where its answer is easy to find.
+-- The issue's group: an open request is a row of its own (inbox.IsOpenRequest), so
+-- the issue-level archive (a row's siblings, archiving when you handle an
+-- issue) leaves it. An answered request is one of the group (KYRO-359).
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = false
-  AND request_state IS DISTINCT FROM 'open'
-  AND request_state IS DISTINCT FROM 'answered';
+  AND request_state IS DISTINCT FROM 'open';
 
 -- name: UnarchiveInboxItem :one
 -- Deliberately does not touch `read`: unarchiving restores an item to the main
@@ -275,11 +269,10 @@ RETURNING *;
 -- name: UnarchiveInboxByIssue :execrows
 -- Issue-level restore, mirroring ArchiveInboxByIssue: archiving one item
 -- archives every sibling for the same issue, so unarchiving must bring the
--- whole group back. An answered request is a row of its own, archived and
--- restored alone. Leaves `read` untouched for the same reason as above.
+-- whole group back, answered requests included (KYRO-359). Leaves `read`
+-- untouched for the same reason as above.
 UPDATE inbox_item SET archived = false
-WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true
-  AND request_state IS DISTINCT FROM 'answered';
+WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND issue_id = $4 AND archived = true;
 
 -- name: ArchiveInboxByIssueAndType :many
 UPDATE inbox_item SET archived = true, snoozed_until = NULL, snoozed_at = NULL, returned_at = NULL
@@ -302,14 +295,16 @@ WHERE i.workspace_id = sqlc.arg('workspace_id')
       '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])));
 
 -- name: CountUnreadInboxByWorkspace :many
--- Per-workspace inbox badge counts for a recipient member: their open
--- requests (inbox.IsRequest), read or not, since reading a request does not
--- answer it. Updates never raise the badge. A snoozed request counts once it
+-- Per-workspace inbox badge counts for a recipient member: the issues with
+-- an open request (inbox.IsRequest), read or not, since reading a request
+-- does not answer it. Several questions on one issue count once, as they
+-- share one row (KYRO-359); a request without an issue counts on its own.
+-- Updates never raise the badge. A snoozed request counts once it
 -- comes back. The member join keeps counts scoped to workspaces the user
 -- still belongs to, so a stale item left behind in a workspace the user has
 -- since left, or holds a role this build does not know in, cannot light the
 -- dot.
-SELECT i.workspace_id, count(*) AS count
+SELECT i.workspace_id, count(DISTINCT COALESCE(i.issue_id, i.id)) AS count
 FROM inbox_item i
 JOIN member m ON m.workspace_id = i.workspace_id AND m.user_id = i.recipient_id
     AND m.role IN ('owner', 'admin', 'member', 'guest')

@@ -8,6 +8,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -487,4 +488,58 @@ func TestInboxRequest_DescriptionMentionCarriesItsParagraph(t *testing.T) {
 			t.Fatalf("bob's row = %q, want his question", got)
 		}
 	})
+}
+
+// KYRO-359: the "Needs you" count is a count of issues. Three questions on
+// one issue count once; the issue leaves the count only when its last open
+// question is answered.
+func TestInboxRequest_ThreeQuestionsOnOneIssueCountOnce(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-one-row@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	needsYou := func() int64 {
+		t.Helper()
+		rows, err := queries.CountUnreadInboxByWorkspace(context.Background(), parseUUID(stephane))
+		if err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		for _, r := range rows {
+			if util.UUIDToString(r.WorkspaceID) == testWorkspaceID {
+				return r.Count
+			}
+		}
+		return 0
+	}
+
+	var questions []string
+	for _, q := range []string{"approve the text?", "and the date?", "and the price?"} {
+		questions = append(questions, insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" "+q))
+	}
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 3 {
+		t.Fatalf("open questions = %d, want 3", open)
+	}
+	if n := needsYou(); n != 1 {
+		t.Fatalf("Needs you with 3 questions on one issue = %d, want 1", n)
+	}
+
+	insertRequestComment(t, bus, issueID, "member", stephane, questions[0], "yes")
+	insertRequestComment(t, bus, issueID, "member", stephane, questions[1], "Monday")
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 1 || answered != 2 {
+		t.Fatalf("after 2 answers: open=%d answered=%d, want 1/2", open, answered)
+	}
+	if n := needsYou(); n != 1 {
+		t.Fatalf("Needs you with 1 question left = %d, want 1", n)
+	}
+
+	insertRequestComment(t, bus, issueID, "member", stephane, questions[2], "10 euros")
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 0 || answered != 3 {
+		t.Fatalf("after the last answer: open=%d answered=%d, want 0/3", open, answered)
+	}
+	if n := needsYou(); n != 0 {
+		t.Fatalf("Needs you after the last answer = %d, want 0", n)
+	}
 }

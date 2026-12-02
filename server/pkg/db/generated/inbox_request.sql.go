@@ -461,7 +461,7 @@ func (q *Queries) CloseInboxThreadRequests(ctx context.Context, arg CloseInboxTh
 }
 
 const countOpenInboxRequests = `-- name: CountOpenInboxRequests :one
-SELECT count(*) FROM inbox_item i
+SELECT count(DISTINCT COALESCE(i.issue_id, i.id)) FROM inbox_item i
 WHERE i.workspace_id = $1
   AND i.recipient_type = 'member' AND i.recipient_id = $2
   AND i.archived = false AND i.request_state = 'open'
@@ -478,8 +478,9 @@ type CountOpenInboxRequestsParams struct {
 }
 
 // The open requests a bulk archive left in place, counted as the list shows
-// them: snoozed ones are out of the inbox until they come back, and rows in
-// projects the caller cannot see (hidden_project_ids) are not counted.
+// them: one per issue (KYRO-359), snoozed ones are out of the inbox until they
+// come back, and rows in projects the caller cannot see (hidden_project_ids)
+// are not counted.
 func (q *Queries) CountOpenInboxRequests(ctx context.Context, arg CountOpenInboxRequestsParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countOpenInboxRequests, arg.WorkspaceID, arg.RecipientID, arg.HiddenProjectIds)
 	var count int64

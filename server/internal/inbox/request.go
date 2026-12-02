@@ -32,15 +32,6 @@ func IsOpenRequest(item db.InboxItem) bool {
 	return item.RequestState.Valid && item.RequestState.String == RequestOpen
 }
 
-// OwnRow reports whether the row is listed on its own rather than in its
-// issue's group: an open request, so a second question on the issue is a
-// second row, and an answered one, so a later update cannot hide the answer.
-// The issue-level archive and delete leave such a row; only acting on the row
-// itself takes it.
-func OwnRow(item db.InboxItem) bool {
-	return item.RequestState.Valid && (item.RequestState.String == RequestOpen || item.RequestState.String == RequestAnswered)
-}
-
 // Answer marks as answered the author's mention request on the one question
 // their comment commentID replies to: the nearest comment above it that asks
 // them something (reply_request_comment_id), when that request is open. Their

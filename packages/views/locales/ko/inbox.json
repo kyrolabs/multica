@@ -260,6 +260,7 @@
     "undo_item": "{{label}} 실행 취소"
   },
   "request": {
-    "answered": "답변함: {{answer}}"
+    "answered": "답변함: {{answer}}",
+    "closed": "닫힘"
   }
 }
