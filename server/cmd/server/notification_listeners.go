@@ -1177,6 +1177,11 @@ func registerNotificationListeners(bus *events.Bus, queries *db.Queries) {
 				"comment_id": commentID,
 			})
 		}
+		// A notice names members without asking them anything: its mentions
+		// open no request (inbox.IsRequest).
+		if inbox.IsNoticeText(commentContent) {
+			commentDetails = withDetail(commentDetails, inbox.NoticeDetail, "true")
+		}
 
 		// Mentions first: a member who gets a `mentioned` row for this comment
 		// does not also get its `new_comment`, so one comment is one

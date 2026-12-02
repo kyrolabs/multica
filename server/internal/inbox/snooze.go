@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -38,13 +39,34 @@ var wakingTypes = map[string]bool{
 	"blockers_done":       true,
 }
 
+// NoticeMarker in a comment makes its mentions information notices: the
+// comment tells the members it names something and asks them nothing, such as
+// the notice an agent posts before an email send. Matched case-insensitively.
+const NoticeMarker = "No reply needed"
+
+// NoticeDetail is the details key, set to "true", that the comment listener
+// writes on the rows of a comment that carries NoticeMarker.
+const NoticeDetail = "notice"
+
+// IsNoticeText reports whether a comment's text carries NoticeMarker.
+func IsNoticeText(content string) bool {
+	return strings.Contains(strings.ToLower(content), strings.ToLower(NoticeMarker))
+}
+
 // IsRequest reports whether a row of this type waits for its recipient: a
-// mention that names them (not @all or a squad), an app approval or connect
-// request, or an issue assigned to them. issue_assigned is only delivered to
-// the new assignee, so an issue assigned to their agent is not one. A request
-// stays open until it is answered or closed (request.go), and no archive path
-// touches it. A reminder repeats a request that is already open.
+// mention that names them (not @all or a squad) and is not a notice, an app
+// approval or connect request, or an issue assigned to them. issue_assigned is
+// only delivered to the new assignee, so an issue assigned to their agent is
+// not one. A request stays open until it is answered or closed (request.go),
+// and no archive path touches it. A reminder repeats a request that is already
+// open.
 func IsRequest(notifType string, details []byte) bool {
+	return namesRecipient(notifType, details) && !isNotice(details)
+}
+
+// namesRecipient reports whether a row of this type is addressed to its
+// recipient by name: IsRequest without the notice rule.
+func namesRecipient(notifType string, details []byte) bool {
 	switch notifType {
 	case "issue_assigned", "app_action_requested", "app_connect_requested":
 		return true
@@ -56,6 +78,11 @@ func IsRequest(notifType string, details []byte) bool {
 	default:
 		return false
 	}
+}
+
+func isNotice(details []byte) bool {
+	var d map[string]any
+	return json.Unmarshal(details, &d) == nil && d[NoticeDetail] == "true"
 }
 
 // WakesSnooze reports whether a row of this type ends a snooze on its issue:

@@ -136,6 +136,36 @@ func TestInboxRequest_BroadcastMentionIsNotARequest(t *testing.T) {
 	}
 }
 
+// A notice ("No reply needed") reaches the member as an update and opens no
+// request; a real question still opens one (KYRO-363).
+func TestInboxRequest_NoticeIsNotARequest(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-notice@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+
+	insertRequestComment(t, bus, issueID, "member", testUserID, "",
+		mentionOf(stephane)+" KYRO-358: information before the test send. No reply needed.")
+	var rows int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM inbox_item
+		WHERE issue_id = $1 AND recipient_id = $2 AND type = 'mentioned' AND request_state IS NULL`,
+		issueID, stephane).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 0 || rows != 1 {
+		t.Fatalf("notice: open requests=%d, update rows=%d, want 0 and 1", open, rows)
+	}
+
+	insertRequestComment(t, bus, issueID, "member", testUserID, "",
+		mentionOf(stephane)+` KYRO-358: send to the full list? Reply "1" or "2".`)
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 1 {
+		t.Fatalf("question after a notice: open requests=%d, want 1", open)
+	}
+}
+
 func TestInboxRequest_ResolvedThreadCloses(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)

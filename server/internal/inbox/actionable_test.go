@@ -14,6 +14,7 @@ func TestActionable(t *testing.T) {
 		want          bool
 	}{
 		{"mentioned", `{"mention_via":"member"}`, true},
+		{"mentioned", `{"mention_via":"member","notice":"true"}`, true},
 		{"mentioned", `{"mention_via":"all"}`, false},
 		{"mentioned", `{"mention_via":"squad"}`, false},
 		{"mentioned", `{}`, false}, {"mentioned", `invalid`, false},
@@ -28,6 +29,32 @@ func TestActionable(t *testing.T) {
 		})
 	}
 }
+
+// A direct mention is a request unless its comment is a notice (KYRO-363).
+func TestIsRequestNotice(t *testing.T) {
+	for _, tc := range []struct {
+		details string
+		want    bool
+	}{
+		{`{"mention_via":"member"}`, true},
+		{`{"mention_via":"member","notice":"true"}`, false},
+		{`{"mention_via":"member","notice":"false"}`, true},
+	} {
+		if got := IsRequest("mentioned", []byte(tc.details)); got != tc.want {
+			t.Errorf("IsRequest(mentioned, %s) = %v, want %v", tc.details, got, tc.want)
+		}
+	}
+	for content, want := range map[string]bool{
+		"KYRO-357: I send 1 test email now. No reply needed. @S": true,
+		"information before the send. no reply needed.":          true,
+		`KYRO-57: start the campaign? Reply "1" or "2".`:         false,
+	} {
+		if got := IsNoticeText(content); got != want {
+			t.Errorf("IsNoticeText(%q) = %v, want %v", content, got, want)
+		}
+	}
+}
+
 func TestDeliverActionableOnlyCannotBeBypassed(t *testing.T) {
 	recipient := util.MustParseUUID("11111111-1111-1111-1111-111111111111")
 	for _, kind := range Types() {
