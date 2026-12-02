@@ -45,9 +45,13 @@ func TestIsRequestNotice(t *testing.T) {
 		}
 	}
 	for content, want := range map[string]bool{
-		"KYRO-357: I send 1 test email now. No reply needed. @S": true,
-		"information before the send. no reply needed.":          true,
-		`KYRO-57: start the campaign? Reply "1" or "2".`:         false,
+		"KYRO-357: I send 1 test email now.\n\nNo reply needed.\n\n- To: contact": true,
+		"@S information before the send.\n  no reply needed  ":                    true,
+		"KYRO-357: I send 1 test email now. No reply needed. @S":                  false,
+		`KYRO-57: start the campaign? Reply "1" or "2".`:                          false,
+		`KYRO-363: keep the "No reply needed" marker? Reply "1" or "2".`:          false,
+		"> KYRO-357: I send 1 test email now.\n> No reply needed.\n\nWhy twice?":  false,
+		"```\nNo reply needed\n```\nIs this the marker?":                          false,
 	} {
 		if got := IsNoticeText(content); got != want {
 			t.Errorf("IsNoticeText(%q) = %v, want %v", content, got, want)

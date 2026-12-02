@@ -39,18 +39,35 @@ var wakingTypes = map[string]bool{
 	"blockers_done":       true,
 }
 
-// NoticeMarker in a comment makes its mentions information notices: the
-// comment tells the members it names something and asks them nothing, such as
-// the notice an agent posts before an email send. Matched case-insensitively.
+// NoticeMarker, as a line of its own, makes a comment's mentions information
+// notices: the comment tells the members it names something and asks them
+// nothing, such as the notice an agent posts before an email send.
 const NoticeMarker = "No reply needed"
 
 // NoticeDetail is the details key, set to "true", that the comment listener
 // writes on the rows of a comment that carries NoticeMarker.
 const NoticeDetail = "notice"
 
-// IsNoticeText reports whether a comment's text carries NoticeMarker.
+// IsNoticeText reports whether one line of a comment, trimmed, is exactly
+// NoticeMarker, case-insensitive, with an optional end ".". Lines in quotes
+// and code blocks do not count, so a question that quotes the marker or an
+// earlier notice is still a question.
 func IsNoticeText(content string) bool {
-	return strings.Contains(strings.ToLower(content), strings.ToLower(NoticeMarker))
+	inCode := false
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
+			inCode = !inCode
+			continue
+		}
+		if inCode || strings.HasPrefix(line, ">") {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSuffix(line, "."), NoticeMarker) {
+			return true
+		}
+	}
+	return false
 }
 
 // IsRequest reports whether a row of this type waits for its recipient: a

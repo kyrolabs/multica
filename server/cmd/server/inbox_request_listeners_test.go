@@ -148,7 +148,7 @@ func TestInboxRequest_NoticeIsNotARequest(t *testing.T) {
 	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
 
 	insertRequestComment(t, bus, issueID, "member", testUserID, "",
-		mentionOf(stephane)+" KYRO-358: information before the test send. No reply needed.")
+		mentionOf(stephane)+" KYRO-358: information before the test send.\n\nNo reply needed.")
 	var rows int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM inbox_item
 		WHERE issue_id = $1 AND recipient_id = $2 AND type = 'mentioned' AND request_state IS NULL`,
