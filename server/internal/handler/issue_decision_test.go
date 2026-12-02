@@ -470,10 +470,11 @@ func TestReplyUnderTheQuestionAnswersTheDecision(t *testing.T) {
 	}
 }
 
-// The recipient's reply answers, in free text, only the nearest open
-// decision above it: a comment elsewhere answers none, a reply to a follow-up
-// asked under the first decision answers the follow-up alone, and a reply to
-// the first decision then answers it (KYRO-338).
+// The recipient's reply answers, in free text, only the nearest decision
+// above it in its thread: a comment elsewhere answers none, a reply after a
+// follow-up asked in the first decision's thread answers the follow-up alone,
+// and a later reply in that thread answers nothing further up (KYRO-338,
+// KYRO-355).
 func TestReplyOfTheRecipientAnswersOnlyTheNearestDecision(t *testing.T) {
 	f := newDecisionFixture(t)
 	_, first := f.ask(t, map[string]any{"question": "First?"})
@@ -494,8 +495,8 @@ func TestReplyOfTheRecipientAnswersOnlyTheNearestDecision(t *testing.T) {
 	}
 
 	f.reply(t, testUserID, map[string]any{"content": "No", "parent_id": first.CommentID}).Want(http.StatusCreated)
-	if state, _ := decisionState(t, first.ID); state != "answered" || requestState(t, firstRow) != "answered" {
-		t.Fatalf("first after its reply: decision=%q request=%q, want both answered", state, requestState(t, firstRow))
+	if state, _ := decisionState(t, first.ID); state != "open" || requestState(t, firstRow) != "open" {
+		t.Fatalf("first after a later reply in its thread: decision=%q request=%q, want both open", state, requestState(t, firstRow))
 	}
 }
 

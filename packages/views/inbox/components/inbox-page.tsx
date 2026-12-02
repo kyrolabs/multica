@@ -20,7 +20,6 @@ import { useInboxSelectionStore, type LastInboxCleared } from "@multica/core/inb
 import { inboxRowKey, nextInboxRow } from "@multica/core/inbox/open-row";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import {
-  inboxKeys,
   inboxListOptions,
   archivedInboxLookupOptions,
   deduplicateInboxItems,
@@ -94,7 +93,6 @@ import { PanelHeader } from "../../layout/panel-nav";
 import { InboxArchiveAllDialog } from "./inbox-archive-all-dialog";
 import { InboxDeleteDialog } from "./inbox-delete-dialog";
 import { useTimeAgo } from "./inbox-list-item";
-import { InboxRequestCards } from "./inbox-request-card";
 import { InboxList } from "./inbox-list";
 import { InboxFilterMenu } from "./inbox-filter-menu";
 import { InboxFilterChipsBar } from "./inbox-filter-options";
@@ -625,8 +623,8 @@ export function InboxPage() {
   // not the deferred detail, which renders only after the read has landed.
   const [landing, setLanding] = useState<{ key: string; token: number; commentId: string | undefined } | null>(null);
   if (selected && (landing?.key !== selectedKey || landing.token !== highlightRequestToken)) {
-    // An open request opens at the top, on its answer card, which quotes the question.
-    const commentId = isOpenRequest(selected) ? undefined : (selected.details?.comment_id ?? undefined);
+    // A row opens the issue at its comment: the question, for a request.
+    const commentId = selected.details?.comment_id ?? undefined;
     setLanding({ key: selectedKey, token: highlightRequestToken, commentId });
   } else if (landing && !selectedKey && !detailKey) {
     // Back on the list: opening the row again chooses afresh.
@@ -634,11 +632,7 @@ export function InboxPage() {
   }
   const detailItemKey = detailItem ? inboxRowKey(detailItem) : null;
   const landingCommentId =
-    landing?.key === detailItemKey
-      ? landing.commentId
-      : detailItem && !isOpenRequest(detailItem)
-        ? (detailItem.details?.comment_id ?? undefined)
-        : undefined;
+    landing?.key === detailItemKey ? landing.commentId : (detailItem?.details?.comment_id ?? undefined);
 
   const handleMarkRead = (id: string) => {
     // Reading it back explicitly cancels an earlier park on the same row.
@@ -699,38 +693,6 @@ export function InboxPage() {
     const next = nextInboxRow(list, selectedKey);
     if (!next && cleared) recordLastCleared(wsId, cleared);
     const nextKey = next ? inboxRowKey(next) : "";
-    recordTransition(wsId, nextKey, "next");
-    setSelectedKey(nextKey);
-  };
-  // The open row as of the latest render, for work that lands after it.
-  const latestSelectedKey = useRef(selectedKey);
-  useEffect(() => {
-    latestSelectedKey.current = selectedKey;
-  });
-  // The answer card answered, closed or snoozed request `id`, and the Inbox
-  // list has been read again: if the reader is still on it, open the next row
-  // that still waits. One answer can settle other requests on the issue too,
-  // so a row the fresh list no longer holds open is passed over. When nothing
-  // else waits, the issue stays open with the reply in view. `list` is the
-  // order the reader saw when they acted.
-  const openNextAfterRequest = (id: string, list: InboxItem[]) => {
-    const target = list.find((i) => i.id === id);
-    const key = target ? inboxRowKey(target) : null;
-    if (!key || key !== latestSelectedKey.current) return;
-    const fresh = new Map((queryClient.getQueryData<InboxItem[]>(inboxKeys.list(wsId)) ?? []).map((i) => [i.id, i]));
-    const settled = (row: InboxItem) => {
-      const now = fresh.get(row.id);
-      return (
-        !now ||
-        now.archived ||
-        (isOpenRequest(row) && !isOpenRequest(now)) ||
-        (!!now.snoozed_until && new Date(now.snoozed_until).getTime() > Date.now())
-      );
-    };
-    const next = nextInboxRow(list, key, settled);
-    if (!next) return;
-    leaveRow(wsId, key);
-    const nextKey = inboxRowKey(next);
     recordTransition(wsId, nextKey, "next");
     setSelectedKey(nextKey);
   };
@@ -1159,12 +1121,6 @@ export function InboxPage() {
   const detailIssueId = isSnoozedView ? detailKey || null : (detailItem?.issue_id ?? null);
   const inboxHost = (issueId: string): IssueDetailInboxHost => ({
     item: isLiveTab ? (detailItem ?? undefined) : undefined,
-    // The selected request's card: one per row, so two questions on an issue each open on their own.
-    // Answering, closing or snoozing it there opens the next row, so the list is worked through one by one.
-    card:
-      isLiveTab && detailItem && isOpenRequest(detailItem) ? (
-        <InboxRequestCards wsId={wsId} item={detailItem} onDone={() => openNextAfterRequest(detailItem.id, listedItems)} />
-      ) : undefined,
     bar: (issueActions) =>
       isArchivedView && detailItem ? (
         <InboxArchivedBar

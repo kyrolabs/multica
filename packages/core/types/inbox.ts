@@ -165,29 +165,3 @@ export interface ArchivedInboxFacets {
   labels: Record<string, number>;
   unreadCount: number;
 }
-
-/** How a structured decision ended; "open" while it waits. */
-export type IssueDecisionState = "open" | "answered" | "declined" | "withdrawn";
-
-/**
- * A structured decision asked on an issue: one question to one member, with
- * up to two options and the asker's pick. The comment it rides on
- * (`comment_id`) is the mention that puts it in the recipient's inbox.
- * `pick` and `answer_option` are 1-based indexes into `options`.
- */
-export interface IssueDecision {
-  id: string;
-  issue_id: string;
-  comment_id: string;
-  asker_type: string;
-  asker_id: string;
-  recipient_id: string;
-  question: string;
-  options: string[];
-  pick: number | null;
-  state: IssueDecisionState;
-  answer_option: number | null;
-  answer: string | null;
-  created_at: string;
-  closed_at: string | null;
-}

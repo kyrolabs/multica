@@ -499,30 +499,3 @@ export function useUnsnoozeInbox() {
     },
   });
 }
-
-/**
- * "Close without answer" on an open request. The server closes it and leaves
- * a short note in its thread; the request then leaves "Needs you".
- */
-export function useCloseInboxRequest() {
-  const qc = useQueryClient();
-  const wsId = useWorkspaceId();
-  return useMutation({
-    mutationFn: (id: string) => api.closeInboxRequest(id),
-    onSettled: () => refreshInboxAfterWrite(qc, wsId),
-  });
-}
-
-/** Answer a structured decision by option; the server posts the reply in its thread. */
-export function useAnswerIssueDecision() {
-  const qc = useQueryClient();
-  const wsId = useWorkspaceId();
-  return useMutation({
-    mutationFn: (vars: { issueId: string; decisionId: string; option: number }) =>
-      api.answerIssueDecision(vars.issueId, vars.decisionId, { option: vars.option }),
-    onSettled: (_data, _err, vars) => {
-      refreshInboxAfterWrite(qc, wsId);
-      void qc.invalidateQueries({ queryKey: issueKeys.timeline(vars.issueId) });
-    },
-  });
-}

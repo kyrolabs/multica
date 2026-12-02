@@ -3497,42 +3497,6 @@ export const InboxRequestsPageSchema = z
   .object({ items: InboxItemListSchema.catch([]), next_cursor: z.string().nullish().catch(null) })
   .loose();
 
-// Structured decisions on an issue (`/api/issues/{id}/decisions` GET). A
-// decision that does not parse is dropped; an unknown state reads as closed
-// to answers ("declined"), so no stale buttons show.
-export const IssueDecisionSchema = z
-  .object({
-    id: z.string(),
-    issue_id: z.string(),
-    comment_id: z.string(),
-    asker_type: z.string().catch(""),
-    asker_id: z.string().catch(""),
-    recipient_id: z.string(),
-    question: z.string(),
-    options: z.array(z.string()).catch([]),
-    pick: z.number().nullish().catch(null).transform((v) => v ?? null),
-    state: z.enum(["open", "answered", "declined", "withdrawn"]).catch("declined"),
-    answer_option: z.number().nullish().catch(null).transform((v) => v ?? null),
-    answer: z.string().nullish().catch(null).transform((v) => v ?? null),
-    created_at: z.string().catch(""),
-    closed_at: z.string().nullish().catch(null).transform((v) => v ?? null),
-  })
-  .loose();
-
-export const IssueDecisionListSchema = z
-  .object({
-    decisions: z
-      .array(z.unknown())
-      .catch([])
-      .transform((rows) =>
-        rows.flatMap((row) => {
-          const parsed = IssueDecisionSchema.safeParse(row);
-          return parsed.success ? [parsed.data] : [];
-        }),
-      ),
-  })
-  .loose();
-
 // Bulk archive responses. `kept` is how many open requests stayed; an older
 // server leaves it out.
 export const InboxBulkArchiveSchema = z

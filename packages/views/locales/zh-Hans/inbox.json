@@ -260,18 +260,6 @@
     "undo_item": "撤销 {{label}}"
   },
   "request": {
-    "title": "等待你的回答",
-    "assigned": "已分配给你",
-    "reply_placeholder": "在讨论串中回复",
-    "reply_issue_placeholder": "在任务中回复",
-    "send": "发送",
-    "options": "选项",
-    "pick": "建议",
-    "answer_failed": "无法发送回答",
-    "close": "不回答直接关闭",
-    "closed": "已关闭，未回答",
-    "reply_failed": "回复发送失败",
-    "close_failed": "无法关闭请求",
     "answered": "已回答：{{answer}}"
   }
 }

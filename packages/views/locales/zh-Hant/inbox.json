@@ -260,18 +260,6 @@
     "undo_item": "復原 {{label}}"
   },
   "request": {
-    "title": "等待你的回答",
-    "assigned": "已指派給你",
-    "reply_placeholder": "在討論串中回覆",
-    "reply_issue_placeholder": "在任務中回覆",
-    "send": "傳送",
-    "options": "選項",
-    "pick": "建議",
-    "answer_failed": "無法傳送回答",
-    "close": "不回答直接關閉",
-    "closed": "已關閉，未回答",
-    "reply_failed": "回覆傳送失敗",
-    "close_failed": "無法關閉請求",
     "answered": "已回答：{{answer}}"
   }
 }

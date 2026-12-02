@@ -96,11 +96,11 @@ func TestIssueDecision_ListenerLeavesDecisionsToTheReply(t *testing.T) {
 	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
 	agentID := uuid.NewString()
 
-	plain := insertRequestComment(t, bus, issueID, "agent", agentID, "", mentionOf(stephane)+" a plain question")
-	question := insertRequestComment(t, bus, issueID, "agent", agentID, plain, mentionOf(stephane)+" Decision: Which one?")
+	question := insertRequestComment(t, bus, issueID, "agent", agentID, "", mentionOf(stephane)+" Decision: Which one?")
 	decision := insertDecision(t, issueID, question, "agent", agentID, stephane)
+	plain := insertRequestComment(t, bus, issueID, "agent", agentID, question, mentionOf(stephane)+" a plain question")
 
-	insertRequestComment(t, bus, issueID, "member", stephane, plain, "answering the plain one")
+	insertRequestComment(t, bus, issueID, "member", stephane, question, "answering the plain one")
 	if got, row := decisionStateOf(t, decision), requestStateFor(t, stephane, question); got != "open" || row != "open" {
 		t.Fatalf("a thread reply moved the decision to %q, row %q; want both open", got, row)
 	}

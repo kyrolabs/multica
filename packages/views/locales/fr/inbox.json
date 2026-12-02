@@ -271,18 +271,6 @@
     "undo_item": "Annuler {{label}}"
   },
   "request": {
-    "title": "Attend votre réponse",
-    "assigned": "Assigné à vous",
-    "reply_placeholder": "Répondre dans le fil",
-    "reply_issue_placeholder": "Répondre sur la tâche",
-    "send": "Envoyer",
-    "options": "Options",
-    "pick": "suggéré",
-    "answer_failed": "Impossible d’envoyer la réponse",
-    "close": "Clore sans réponse",
-    "closed": "Clos sans réponse",
-    "reply_failed": "Impossible d’envoyer la réponse",
-    "close_failed": "Impossible de clore la demande",
     "answered": "Répondu : {{answer}}"
   }
 }

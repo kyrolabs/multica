@@ -344,7 +344,7 @@ describe("InboxPage", () => {
   it("chooses a fresh anchor after returning to the list and reopening the same issue", () => {
     reset();
     layout.width = PHONE;
-    // Rows that report activity, on Updates: an open request opens on its card instead.
+    // Rows that report activity, on Updates.
     searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [
       item({ id: "n1", request_state: null, read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),
@@ -364,56 +364,20 @@ describe("InboxPage", () => {
     expect(issueDetailProps.at(-1)?.highlightCommentId).toBe("c2");
   });
 
-  it("opens an open request at the top, on its answer card, not at its comment", () => {
+  it("opens an open request at its question", () => {
     reset();
     layout.width = PHONE;
     // A request is a row of its own, keyed by its id.
     searchParams = new URLSearchParams("issue=ask");
     listData.active = [item({ id: "ask", type: "mentioned", request_state: "open", details: { comment_id: "question" } })];
     render(<InboxPage />);
-    expect(issueDetailProps.at(-1)?.highlightCommentId).toBeUndefined();
-  });
-
-  it("after the card settles a request, opens the next row the fresh list still holds open", () => {
-    reset();
-    layout.width = PHONE;
-    searchParams = new URLSearchParams("issue=ask-1");
-    const ask = (id: string, issueId: string, minute: number) =>
-      item({ id, issue_id: issueId, type: "mentioned", request_state: "open", created_at: `2026-11-15T08:0${minute}:00Z`, details: { comment_id: `q-${id}` } });
-    // Two questions on one issue, then one on another.
-    listData.active = [ask("ask-1", "issue-1", 3), ask("ask-2", "issue-1", 2), ask("ask-3", "issue-2", 1)];
-    const { rerender } = render(<InboxPage />);
-    const onDone = (issueDetailProps.at(-1)?.inbox as { card?: { props: { onDone?: () => void } } }).card?.props.onDone;
-    expect(onDone).toBeTypeOf("function");
-    // His reply answered both questions on issue-1.
-    queryClient.getQueryData.mockReturnValue([
-      { ...listData.active[0], request_state: "answered" },
-      { ...listData.active[1], request_state: "answered" },
-      listData.active[2],
-    ]);
-    act(() => onDone!());
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining("issue=ask-3"));
-
-    // A reader who already opened another row stays on it.
-    replace.mockClear();
-    searchParams = new URLSearchParams("issue=ask-3");
-    rerender(<InboxPage />);
-    act(() => onDone!());
-    expect(replace).not.toHaveBeenCalled();
-
-    // He answered the last one: nothing else waits, so its issue stays open.
-    const onLastDone = (issueDetailProps.at(-1)?.inbox as { card?: { props: { onDone?: () => void } } }).card?.props.onDone;
-    queryClient.getQueryData.mockReturnValue(listData.active.map((row) => ({ ...row, request_state: "answered" })));
-    act(() => onLastDone!());
-    expect(replace).not.toHaveBeenCalled();
-    expect(screen.getByTestId("issue-detail")).toBeTruthy();
-    queryClient.getQueryData.mockReset();
+    expect(issueDetailProps.at(-1)?.highlightCommentId).toBe("question");
   });
 
   it("keeps the selected landing when opening the phone inbox auto-marks the issue read", () => {
     reset();
     layout.width = PHONE;
-    // Rows that report activity, on Updates: an open request opens on its card instead.
+    // Rows that report activity, on Updates.
     searchParams = new URLSearchParams("view=updates&issue=issue-1");
     listData.active = [
       item({ id: "n1", request_state: null, read: false, created_at: "2026-11-15T08:00:00Z", details: { comment_id: "c1" } }),

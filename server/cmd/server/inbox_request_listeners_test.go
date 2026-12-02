@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -336,9 +338,10 @@ func TestInboxRequest_AnswersOnlyTypedCommentsAndEarlierRequests(t *testing.T) {
 	}
 }
 
-// KYRO-338: two requests on one issue, in one thread. His comment in the
-// thread above the first request, then his reply under the second request,
-// answer only the second; the first stays open.
+// KYRO-338: two requests on one issue, in two threads. His reply in one
+// thread answers only that thread's request; the other stays open. In one
+// thread, his reply answers only the nearest question above it, and once that
+// one is answered a later reply answers nothing further up.
 func TestInboxRequest_TwoRequestsOneIssueHisReplyAnswersOnlyItsOwn(t *testing.T) {
 	queries := db.New(testPool)
 	bus := newInboxRequestBus(t, queries)
@@ -359,29 +362,22 @@ func TestInboxRequest_TwoRequestsOneIssueHisReplyAnswersOnlyItsOwn(t *testing.T)
 		return s
 	}
 
-	root := insertRequestComment(t, bus, issueID, "member", testUserID, "", "Release report")
-	report := insertRequestComment(t, bus, issueID, "member", testUserID, root, "The PMU check failed")
+	report := insertRequestComment(t, bus, issueID, "member", testUserID, "", "Release report")
 	pmu := insertRequestComment(t, bus, issueID, "member", testUserID, report, mentionOf(stephane)+" may the check use the loader access? Reply 1 or 2.")
+	email2 := insertRequestComment(t, bus, issueID, "member", testUserID, "", "Email draft")
+	ticket := insertRequestComment(t, bus, issueID, "member", testUserID, email2, mentionOf(stephane)+" everywhere or only in the email? Reply 1 or 2.")
 
-	// His comment in the same thread, under the first comment, is about something else.
-	note := insertRequestComment(t, bus, issueID, "member", stephane, root, "for the ticket size we need to be mindful")
-	if got := state(pmu); got != "open" {
-		t.Fatalf("PMU request after his thread comment = %q, want open", got)
-	}
-
-	ticket := insertRequestComment(t, bus, issueID, "member", testUserID, note, mentionOf(stephane)+" everywhere or only in the email? Reply 1 or 2.")
-	insertRequestComment(t, bus, issueID, "member", stephane, ticket, "1")
+	insertRequestComment(t, bus, issueID, "member", stephane, email2, "1")
 	if got := state(ticket); got != "answered" {
-		t.Fatalf("ticket request after his reply = %q, want answered", got)
+		t.Fatalf("ticket request after his reply in its thread = %q, want answered", got)
 	}
 	if got := state(pmu); got != "open" {
-		t.Fatalf("PMU request after his reply to the ticket question = %q, want open", got)
+		t.Fatalf("PMU request after his reply in the other thread = %q, want open", got)
 	}
 
-	// A follow-up asked under the PMU question: his reply to the follow-up
-	// answers it alone, not the PMU question above it.
-	follow := insertRequestComment(t, bus, issueID, "member", testUserID, pmu, mentionOf(stephane)+" and from which date?")
-	insertRequestComment(t, bus, issueID, "member", stephane, follow, "Monday")
+	// A follow-up asked under the PMU question: his reply answers it alone.
+	follow := insertRequestComment(t, bus, issueID, "member", testUserID, report, mentionOf(stephane)+" and from which date?")
+	insertRequestComment(t, bus, issueID, "member", stephane, report, "Monday")
 	if got := state(follow); got != "answered" {
 		t.Fatalf("follow-up after his reply = %q, want answered", got)
 	}
@@ -389,13 +385,41 @@ func TestInboxRequest_TwoRequestsOneIssueHisReplyAnswersOnlyItsOwn(t *testing.T)
 		t.Fatalf("PMU request after his reply to the follow-up = %q, want open", got)
 	}
 	// A second reply under the answered follow-up still stops there.
-	insertRequestComment(t, bus, issueID, "member", stephane, follow, "Monday at 9")
+	insertRequestComment(t, bus, issueID, "member", stephane, report, "Monday at 9")
 	if got := state(pmu); got != "open" {
 		t.Fatalf("PMU request after a second reply to the follow-up = %q, want open", got)
 	}
-	insertRequestComment(t, bus, issueID, "member", stephane, pmu, "2")
-	if got := state(pmu); got != "answered" {
-		t.Fatalf("PMU request after his reply to it = %q, want answered", got)
+}
+
+// KYRO-355: his reply typed in a thread's reply box (its parent is the
+// thread's first comment) answers the question an agent asked as a reply in
+// that thread. An agent's reply in the thread answers nothing.
+func TestInboxRequest_HisThreadReplyAnswersTheQuestionAboveIt(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-thread-reply@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	agentID := uuid.NewString()
+
+	root := insertRequestComment(t, bus, issueID, "member", stephane, "", "get the access and dont move gcloud.")
+	insertRequestComment(t, bus, issueID, "agent", agentID, root, "OK, I apply it.")
+	insertRequestComment(t, bus, issueID, "agent", agentID, root, mentionOf(stephane)+" may I sign the app? Reply 1 or 2.")
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 1 {
+		t.Fatalf("open requests after the question = %d, want 1", open)
+	}
+
+	insertRequestComment(t, bus, issueID, "agent", agentID, root, "Waiting for your answer.")
+	if open, answered, _, _ := requestRows(t, issueID, stephane); open != 1 || answered != 0 {
+		t.Fatalf("an agent reply in the thread: open=%d answered=%d, want 1/0", open, answered)
+	}
+
+	insertRequestComment(t, bus, issueID, "member", stephane, root, "yes")
+	open, answered, closed, answer := requestRows(t, issueID, stephane)
+	if open != 0 || answered != 1 || closed != 0 || answer != "yes" {
+		t.Fatalf("after his thread reply: open=%d answered=%d closed=%d answer=%q, want 0/1/0 \"yes\"", open, answered, closed, answer)
 	}
 }
 

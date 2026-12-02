@@ -901,8 +901,6 @@ export function useCreateComment(issueId: string) {
       attachmentIds,
       suppressAgentIds,
       steerTaskIds,
-      inboxRequestId,
-      idempotencyKey,
     }: {
       content: string;
       type?: string;
@@ -911,16 +909,7 @@ export function useCreateComment(issueId: string) {
       suppressAgentIds?: string[];
       /** Running turns this comment goes into instead of a follow-up run. */
       steerTaskIds?: string[];
-      /** The open mention request this comment answers (its card's reply). */
-      inboxRequestId?: string;
-      idempotencyKey?: string;
-    }) =>
-      inboxRequestId || idempotencyKey
-        ? api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds, {
-            inboxRequestId,
-            idempotencyKey,
-          })
-        : api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds),
+    }) => api.createComment(issueId, content, type, parentId, attachmentIds, suppressAgentIds, steerTaskIds),
     onSuccess: (comment) => {
       if (comment.issue_revision) {
         onIssueAuxiliaryRevision(qc, wsId, issueId, comment.issue_revision);
