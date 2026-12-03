@@ -25,6 +25,7 @@ import { IssueActionsContextMenu } from "../actions";
 import { StatusIcon } from "./status-icon";
 import { useLocale, useT } from "../../i18n";
 import {
+  calendarVisibleIssues,
   calendarWeeks,
   issueSpan,
   shiftAnchor,
@@ -218,8 +219,11 @@ export function CalendarView({ serverQuery }: { serverQuery: IssueTableQuerySpec
 
   const { data: issues, isError, refetch } = useQuery(issueCalendarOptions(wsId, serverQuery));
   const spans = useMemo(
-    () => (issues ?? []).flatMap((issue) => issueSpan(issue) ?? []),
-    [issues],
+    () =>
+      calendarVisibleIssues(issues ?? [], serverQuery.filters).flatMap(
+        (issue) => issueSpan(issue) ?? [],
+      ),
+    [issues, serverQuery.filters],
   );
   const weeks = useMemo(() => calendarWeeks(layout, anchor), [layout, anchor]);
 

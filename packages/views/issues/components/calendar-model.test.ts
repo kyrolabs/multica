@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Issue } from "@multica/core/types";
-import { calendarWeeks, issueSpan, shiftAnchor, weekSegments } from "./calendar-model";
+import { calendarVisibleIssues, calendarWeeks, issueSpan, shiftAnchor, weekSegments } from "./calendar-model";
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -52,5 +52,32 @@ describe("calendar model", () => {
       { issue: spans[1]!.issue, startCol: 1, endCol: 6, lane: 1, continuesBefore: false, continuesAfter: true },
       { issue: spans[2]!.issue, startCol: 3, endCol: 3, lane: 0, continuesBefore: false, continuesAfter: false },
     ]);
+  });
+
+  it("hides done and cancelled issues unless the status filter selects their status", () => {
+    const withStatus = (id: string, status: string, status_category: string) =>
+      ({ id, status, status_category }) as unknown as Issue;
+    const issues = [
+      withStatus("open", "todo", "unstarted"),
+      withStatus("done", "done", "done"),
+      withStatus("cancelled", "cancelled", "closed"),
+      withStatus("shipped", "shipped", "done"), // custom done status
+    ];
+    const ids = (filters: Parameters<typeof calendarVisibleIssues>[1]) =>
+      calendarVisibleIssues(issues, filters).map((i) => i.id);
+
+    expect(ids({})).toEqual(["open"]);
+    expect(ids({ statuses: ["done", "todo"] })).toEqual(["open", "done"]);
+    expect(ids({ statuses: ["shipped"] })).toEqual(["open", "shipped"]);
+    // "Status is not done" selects nothing closed.
+    expect(ids({ statuses: ["done"], negate: ["statuses"] })).toEqual(["open"]);
+    expect(
+      ids({
+        advanced: {
+          match: "any",
+          children: [{ field: "statuses", values: ["cancelled"] }],
+        },
+      }),
+    ).toEqual(["open", "cancelled"]);
   });
 });

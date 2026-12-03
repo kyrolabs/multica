@@ -1,6 +1,7 @@
 import type { CalendarLayout } from "@multica/core/issues/stores/view-store";
 import { dateOnlyToUTCDate } from "@multica/core/issues/date";
-import type { Issue } from "@multica/core/types";
+import { issueStatusCategory } from "@multica/core/issues";
+import type { Issue, IssueTableFilterNode, IssueTableFilters } from "@multica/core/types";
 
 // Issue dates are calendar days ("YYYY-MM-DD"). Every Date here is UTC
 // midnight of a day, so day arithmetic never shifts with the viewer's timezone.
@@ -45,6 +46,30 @@ export function shiftAnchor(layout: CalendarLayout, anchor: Date, step: -1 | 1):
     return new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + step, 1));
   }
   return addDays(anchor, step * (layout === "week" ? 7 : 1));
+}
+
+/** Status keys the view's status filter selects ("is", not "is not"), flat or advanced. */
+function selectedStatuses(filters: IssueTableFilters): Set<string> {
+  const keys = new Set<string>();
+  if (!filters.negate?.includes("statuses")) filters.statuses?.forEach((s) => keys.add(s));
+  const walk = (node: IssueTableFilterNode) => {
+    if ("children" in node) node.children.forEach(walk);
+    else if (node.field === "statuses" && !node.negate) node.values.forEach((v) => keys.add(String(v)));
+  };
+  if (filters.advanced) walk(filters.advanced);
+  return keys;
+}
+
+/**
+ * Done and cancelled issues are finished, not planned work, so the calendar
+ * hides them unless the status filter selects their status.
+ */
+export function calendarVisibleIssues(issues: Issue[], filters: IssueTableFilters): Issue[] {
+  const selected = selectedStatuses(filters);
+  return issues.filter((issue) => {
+    const category = issueStatusCategory(issue);
+    return (category !== "done" && category !== "closed") || selected.has(issue.status);
+  });
 }
 
 export interface IssueSpan {
