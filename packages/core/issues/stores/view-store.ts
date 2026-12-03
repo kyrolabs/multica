@@ -36,8 +36,9 @@ export {
   type NegatableFilterDimension,
 };
 
-export type ViewMode = "board" | "list" | "table" | "gantt" | "swimlane";
+export type ViewMode = "board" | "list" | "table" | "gantt" | "swimlane" | "calendar";
 export type GanttZoom = "day" | "week" | "month";
+export type CalendarLayout = "month" | "week" | "day";
 /**
  * Board grouping. Besides the three built-ins, a select-type custom property
  * groups columns by its options via the `property:<definitionId>` form.
@@ -272,7 +273,7 @@ export function defaultSortDirection(field: SortField): SortDirection {
 
 /** Only expose card controls that the active renderer can honor. */
 export function cardPropertyOptionsForView(viewMode: ViewMode) {
-  if (viewMode === "table" || viewMode === "gantt") return [];
+  if (viewMode === "table" || viewMode === "gantt" || viewMode === "calendar") return [];
   if (viewMode === "list") {
     return CARD_PROPERTY_OPTIONS.filter((option) => option.key !== "description");
   }
@@ -382,6 +383,7 @@ export interface IssueViewState {
   hiddenStatuses: IssueStatus[];
   ganttZoom: GanttZoom;
   ganttShowCompleted: boolean;
+  calendarLayout: CalendarLayout;
   /** Active swimlane grouping dimension. */
   swimlaneGrouping: SwimlaneGrouping;
   /** Persisted lane order, keyed by grouping. Entries are raw lane ids
@@ -401,6 +403,7 @@ export interface IssueViewState {
   setViewMode: (mode: ViewMode) => void;
   setGanttZoom: (zoom: GanttZoom) => void;
   toggleGanttShowCompleted: () => void;
+  setCalendarLayout: (layout: CalendarLayout) => void;
   setGrouping: (grouping: IssueGrouping) => void;
   toggleStatusFilter: (status: IssueStatus) => void;
   togglePriorityFilter: (priority: IssuePriority) => void;
@@ -492,6 +495,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   hiddenStatuses: [...DEFAULT_HIDDEN_STATUSES],
   ganttZoom: "week",
   ganttShowCompleted: false,
+  calendarLayout: "month",
   swimlaneGrouping: "assignee",
   swimlaneOrders: { parent: [], project: [], assignee: [] },
   collapsedSwimlanes: { parent: [], project: [], assignee: [] },
@@ -514,6 +518,7 @@ export const viewStoreSlice = (set: StoreApi<IssueViewState>["setState"]): Issue
   setGanttZoom: (zoom) => set({ ganttZoom: zoom }),
   toggleGanttShowCompleted: () =>
     set((state) => ({ ganttShowCompleted: !state.ganttShowCompleted })),
+  setCalendarLayout: (layout) => set({ calendarLayout: layout }),
   setGrouping: (grouping) =>
     set((state) => ({
       grouping,
@@ -847,6 +852,7 @@ export const viewStorePersistOptions = (name: string) => ({
     hiddenStatuses: state.hiddenStatuses,
     ganttZoom: state.ganttZoom,
     ganttShowCompleted: state.ganttShowCompleted,
+    calendarLayout: state.calendarLayout,
     swimlaneGrouping: state.swimlaneGrouping,
     swimlaneOrders: state.swimlaneOrders,
     collapsedSwimlanes: state.collapsedSwimlanes,

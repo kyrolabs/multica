@@ -329,7 +329,8 @@
     "list": "리스트",
     "table": "테이블",
     "gantt": "간트",
-    "swimlane": "스윔레인"
+    "swimlane": "스윔레인",
+    "calendar": "캘린더"
   },
   "table": {
     "select_all": "표시된 모든 태스크 선택",
@@ -403,6 +404,16 @@
     "show_completed": "완료 항목 표시",
     "empty": "일정이 잡힌 태스크가 없습니다. 태스크에 시작일이나 마감일을 설정하면 타임라인에 표시됩니다.",
     "inverted_dates_warning": "시작일이 마감일보다 늦습니다. 막대는 더 이른 날짜부터 더 늦은 날짜까지 표시됩니다."
+  },
+  "calendar": {
+    "layout_month": "월",
+    "layout_week": "주",
+    "layout_day": "일",
+    "today": "오늘",
+    "previous": "이전",
+    "next": "다음",
+    "all_day": "종일",
+    "load_error": "예정된 이슈를 불러오지 못했습니다."
   },
   "actor_issues": {
     "scope": {

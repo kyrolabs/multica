@@ -336,7 +336,8 @@
     "list": "List",
     "table": "Table",
     "gantt": "Gantt",
-    "swimlane": "Swimlane"
+    "swimlane": "Swimlane",
+    "calendar": "Calendar"
   },
   "table": {
     "select_all": "Select all visible issues",
@@ -411,6 +412,16 @@
     "show_completed": "Show completed",
     "empty": "No scheduled issues yet — set a start or due date on any issue to see it on the timeline.",
     "inverted_dates_warning": "Start date is after due date — bar shown from min to max."
+  },
+  "calendar": {
+    "layout_month": "Month",
+    "layout_week": "Week",
+    "layout_day": "Day",
+    "today": "Today",
+    "previous": "Previous",
+    "next": "Next",
+    "all_day": "All day",
+    "load_error": "Couldn't load scheduled issues."
   },
   "actor_issues": {
     "scope": {

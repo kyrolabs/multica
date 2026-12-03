@@ -444,6 +444,10 @@ export function useIssueSurfaceController({
       : grouping;
   const usesGantt = effectiveViewMode === "gantt" && !!projectId;
   const usesTable = effectiveViewMode === "table";
+  // Calendar reads `tableQuerySpec` itself, like Table: the server applies the
+  // filters, and the surface's own membership fetches stay off.
+  const usesCalendar = effectiveViewMode === "calendar";
+  const usesServerQuery = usesTable || usesCalendar;
   const activeSearch = usesTable ? tableSearch : search;
   const debouncedActiveSearch = useDebouncedTableSearch(activeSearch);
   const usesServerStatusSurface =
@@ -453,7 +457,7 @@ export function useIssueSurfaceController({
     (effectiveViewMode === "board" && effectiveGrouping !== "status") ||
     effectiveViewMode === "swimlane";
   const usesServerFacets =
-    usesTable || usesServerStatusSurface || usesServerGroupSurface;
+    usesServerQuery || usesServerStatusSurface || usesServerGroupSurface;
   const statusColumnsForFilters = useMemo(
     // Exclusion needs no category: it only removes the listed keys.
     () =>
@@ -765,7 +769,7 @@ export function useIssueSurfaceController({
     enabled:
       !membershipUnresolved && (
         usesServerStatusSurface ||
-        ((usesTable || usesServerGroupSurface) && activeTableFacet !== null)
+        ((usesServerQuery || usesServerGroupSurface) && activeTableFacet !== null)
       ),
   });
   // The header chip's count, kept on its own query rather than folded into the
@@ -944,7 +948,7 @@ export function useIssueSurfaceController({
     queryPlan,
     projectId,
     usesGantt,
-    usesTable,
+    usesTable: usesServerQuery,
     serverStatusBranches,
     serverGroupBranches,
     ganttShowCompleted,
@@ -1116,11 +1120,11 @@ export function useIssueSurfaceController({
     tableQuerySpec,
     tableFacetCounts:
       usesServerStatusSurface ||
-      ((usesTable || usesServerGroupSurface) && activeTableFacet !== null)
+      ((usesServerQuery || usesServerGroupSurface) && activeTableFacet !== null)
         ? tableFacetsQuery.data
         : undefined,
     facetCountsExact:
-      !usesTable && !usesServerStatusSurface && !usesServerGroupSurface,
+      !usesServerQuery && !usesServerStatusSurface && !usesServerGroupSurface,
     setActiveTableFacet: requestActiveTableFacet,
     setTableSearch,
     openCreateIssue,

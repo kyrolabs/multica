@@ -93,6 +93,10 @@ export const issueKeys = {
     groupKey,
     { hierarchy, parentId },
   ] as const,
+  /** The calendar's scheduled issues for one table query. Under `tableAll`
+   *  so every issue write that refreshes the table refreshes it too. */
+  tableCalendar: (wsId: string, query: IssueTableQuerySpec) =>
+    [...issueKeys.tableAll(wsId), "calendar", query] as const,
   assigneeGroupsAll: (wsId: string) =>
     [...issueKeys.all(wsId), "assignee-groups"] as const,
   assigneeGroups: (wsId: string, filter: AssigneeGroupedIssuesFilter) =>
@@ -467,6 +471,52 @@ export function projectGanttIssuesOptions(
 
 /** The table endpoint caps a page here, so a longer sidebar list is fetched in pages. */
 const SIDEBAR_MAX_PAGE = 100;
+
+/** Paranoia cap per date field for {@link fetchCalendarIssues}. */
+export const CALENDAR_MAX_ISSUES = 10_000;
+
+/**
+ * Every issue matching `query` that has a `start_date` or a `due_date`.
+ *
+ * The table query has no "has a date" filter, but it sorts both date fields
+ * with NULLS LAST. So one scan per field, ascending, stops at the first row
+ * without that date, and the union of the two scans is exactly the scheduled
+ * set, with the view's filters applied by the server.
+ */
+export async function fetchCalendarIssues(query: IssueTableQuerySpec): Promise<Issue[]> {
+  const byId = new Map<string, Issue>();
+  for (const field of ["start_date", "due_date"] as const) {
+    let cursor: string | null = null;
+    let scanned = 0;
+    scan: do {
+      const page = await api.listIssueTableRows({
+        query: { ...query, sort: { field, direction: "asc" } },
+        group: { kind: "none" },
+        group_key: null,
+        hierarchy: { enabled: false },
+        parent_id: null,
+        page: { limit: SIDEBAR_MAX_PAGE, cursor },
+      });
+      for (const { issue } of page.rows) {
+        if (!issue[field]) break scan;
+        byId.set(issue.id, issue);
+      }
+      scanned += page.rows.length;
+      cursor = page.next_cursor;
+    } while (cursor && scanned < CALENDAR_MAX_ISSUES);
+  }
+  return [...byId.values()];
+}
+
+export function issueCalendarOptions(wsId: string, query: IssueTableQuerySpec) {
+  // The scans set their own sort, so the view's ordering is not part of the key.
+  const unsorted: IssueTableQuerySpec = { ...query, sort: { field: "position", direction: "asc" } };
+  return queryOptions({
+    queryKey: issueKeys.tableCalendar(wsId, unsorted),
+    queryFn: () => fetchCalendarIssues(unsorted),
+    placeholderData: keepPreviousData,
+  });
+}
 
 async function listSidebarTableIssues(query: IssueTableQuerySpec, limit: number): Promise<ListIssuesResponse> {
   const issues: Issue[] = [];

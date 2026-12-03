@@ -329,7 +329,8 @@
     "list": "リスト",
     "table": "テーブル",
     "gantt": "ガント",
-    "swimlane": "スイムレーン"
+    "swimlane": "スイムレーン",
+    "calendar": "カレンダー"
   },
   "table": {
     "select_all": "表示中のタスクをすべて選択",
@@ -403,6 +404,16 @@
     "show_completed": "完了済みを表示",
     "empty": "スケジュールされたタスクがまだありません。いずれかのタスクに開始日または期限を設定すると、タイムラインに表示されます。",
     "inverted_dates_warning": "開始日が期限より後になっています。バーは早い日付から遅い日付まで表示されます。"
+  },
+  "calendar": {
+    "layout_month": "月",
+    "layout_week": "週",
+    "layout_day": "日",
+    "today": "今日",
+    "previous": "前へ",
+    "next": "次へ",
+    "all_day": "終日",
+    "load_error": "予定されたイシューを読み込めませんでした。"
   },
   "actor_issues": {
     "scope": {

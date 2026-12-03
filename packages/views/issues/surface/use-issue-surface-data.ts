@@ -147,6 +147,7 @@ export function useIssueSurfaceData({
   queryPlan: IssueSurfaceQueryPlan;
   projectId?: string;
   usesGantt: boolean;
+  /** Table or Calendar: the view fetches its own rows from the table query. */
   usesTable: boolean;
   serverStatusBranches: IssueStatusBranches;
   serverGroupBranches: IssueGroupBranches;

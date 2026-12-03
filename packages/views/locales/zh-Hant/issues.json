@@ -329,7 +329,8 @@
     "list": "列表",
     "table": "表格",
     "gantt": "甘特圖",
-    "swimlane": "泳道"
+    "swimlane": "泳道",
+    "calendar": "日曆"
   },
   "table": {
     "select_all": "選擇所有可見任務",
@@ -403,6 +404,16 @@
     "show_completed": "顯示已完成",
     "empty": "暫無已排期的任務 — 給任意任務設定開始或截止日期，即可顯示在時間軸上。",
     "inverted_dates_warning": "開始日期晚於截止日期——已按區間最小/最大端繪製。"
+  },
+  "calendar": {
+    "layout_month": "月",
+    "layout_week": "週",
+    "layout_day": "日",
+    "today": "今天",
+    "previous": "上一個",
+    "next": "下一個",
+    "all_day": "全天",
+    "load_error": "無法載入已排程的事項。"
   },
   "actor_issues": {
     "scope": {

@@ -1861,6 +1861,7 @@ const LAYOUTS: { mode: ViewMode; Icon: typeof List }[] = [
   { mode: "table", Icon: Table2 },
   { mode: "swimlane", Icon: Waves },
   { mode: "gantt", Icon: ChartGantt },
+  { mode: "calendar", Icon: CalendarDays },
 ];
 
 export function IssueDisplayControls({
@@ -2150,7 +2151,11 @@ export function IssueDisplayControls({
                 aria-label={t(($) => $.view.section)}
                 className={cn(
                   "mb-3 grid gap-0.5 rounded-lg bg-muted p-0.5",
-                  layouts.length === 5 ? "grid-cols-5" : "grid-cols-4",
+                  layouts.length === 6
+                    ? "grid-cols-6"
+                    : layouts.length === 5
+                      ? "grid-cols-5"
+                      : "grid-cols-4",
                 )}
               >
                 {layouts.map(({ mode, Icon }) => {

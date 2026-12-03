@@ -326,7 +326,8 @@
     "list": "Lista",
     "table": "Tabla",
     "gantt": "Gantt",
-    "swimlane": "Carriles"
+    "swimlane": "Carriles",
+    "calendar": "Calendario"
   },
   "table": {
     "select_all": "Seleccionar todas las tareas visibles",
@@ -401,6 +402,16 @@
     "show_completed": "Mostrar completadas",
     "empty": "Aún no hay tareas planificadas. Establece una fecha de inicio o de entrega en cualquier tarea para verla en la línea temporal.",
     "inverted_dates_warning": "La fecha de inicio es posterior a la de entrega; la barra se muestra de mínimo a máximo."
+  },
+  "calendar": {
+    "layout_month": "Mes",
+    "layout_week": "Semana",
+    "layout_day": "Día",
+    "today": "Hoy",
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "all_day": "Todo el día",
+    "load_error": "No se pudieron cargar las incidencias programadas."
   },
   "actor_issues": {
     "scope": {

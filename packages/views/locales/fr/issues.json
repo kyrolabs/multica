@@ -336,7 +336,8 @@
     "list": "Liste",
     "table": "Grille",
     "gantt": "Gantt",
-    "swimlane": "Couloirs"
+    "swimlane": "Couloirs",
+    "calendar": "Calendrier"
   },
   "table": {
     "select_all": "Sélectionner toutes les tâches visibles",
@@ -411,6 +412,16 @@
     "show_completed": "Afficher les tâches terminées",
     "empty": "Aucune tâche planifiée pour l'instant — définissez une date de début ou d'échéance sur une tâche pour la voir sur la frise.",
     "inverted_dates_warning": "La date de début est postérieure à la date d'échéance — la barre s'affiche du minimum au maximum."
+  },
+  "calendar": {
+    "layout_month": "Mois",
+    "layout_week": "Semaine",
+    "layout_day": "Jour",
+    "today": "Aujourd'hui",
+    "previous": "Précédent",
+    "next": "Suivant",
+    "all_day": "Toute la journée",
+    "load_error": "Impossible de charger les tickets planifiés."
   },
   "actor_issues": {
     "scope": {
