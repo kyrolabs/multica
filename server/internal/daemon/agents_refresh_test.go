@@ -346,6 +346,64 @@ func TestDiscovery_RetriesAfterVersionProbeFailure(t *testing.T) {
 	}
 }
 
+// TestDiscovery_RetriesProviderWhoseProbeTimedOutAtStartup covers the start
+// case (KYRO-365): a daemon starting on a loaded machine sees some `--version`
+// probes time out during the initial registration. Those providers are still
+// in the availability set, so the discovery loop must register them on a
+// later round without a restart, while the ones that probed fine register at
+// start as before.
+func TestDiscovery_RetriesProviderWhoseProbeTimedOutAtStartup(t *testing.T) {
+	fx := newBatchFixture(t)
+	d := fx.daemon
+	installed := map[string]AgentEntry{
+		"codex":  {Path: "/fake/codex"},
+		"pi":     {Path: "/fake/pi"},
+		"hermes": {Path: "/fake/hermes"},
+	}
+	d.cfg.Agents = installed
+	fx.setWorkspaces(WorkspaceInfo{ID: "ws-1", Name: "one"})
+	stubAgentProbe(t, installed)
+	fx.setProbeErr(func(path string, _ int) error {
+		if path == "/fake/pi" || path == "/fake/hermes" {
+			return context.DeadlineExceeded
+		}
+		return nil
+	})
+
+	if err := d.syncWorkspacesFromAPI(context.Background(), false); err != nil {
+		t.Fatalf("syncWorkspacesFromAPI: %v", err)
+	}
+	if got := registeredProviders(t, d, "ws-1"); len(got) != 1 || got[0] != "codex" {
+		t.Fatalf("providers at start = %v, want only codex", got)
+	}
+	if missing := d.providersMissingRuntimes(); len(missing) != 2 {
+		t.Fatalf("missing = %v, want [hermes pi] pending a retry", missing)
+	}
+
+	// Still loaded on the first retry: the round fails and earns a backoff.
+	var backoff time.Duration
+	var nextRetry time.Time
+	now := time.Now()
+	d.convergeAgentRuntimes(context.Background(), &backoff, &nextRetry, now, false)
+	if backoff <= 0 || backoff > agentConvergeMaxBackoff {
+		t.Fatalf("backoff = %v, want a capped retry delay", backoff)
+	}
+
+	// The load drops; the next scheduled round registers both.
+	fx.setProbeErr(nil)
+	d.convergeAgentRuntimes(context.Background(), &backoff, &nextRetry, nextRetry, false)
+	got := registeredProviders(t, d, "ws-1")
+	if len(got) != 3 {
+		t.Fatalf("providers after retry = %v, want codex, hermes and pi", got)
+	}
+	if missing := d.providersMissingRuntimes(); missing != nil {
+		t.Errorf("still missing %v after retry", missing)
+	}
+	if backoff != 0 {
+		t.Errorf("backoff = %v after a successful round, want reset", backoff)
+	}
+}
+
 // TestDiscovery_RetriesAfterRegisterRequestFailure covers the other half of the
 // same P1: the register HTTP call failing must also leave the provider pending.
 func TestDiscovery_RetriesAfterRegisterRequestFailure(t *testing.T) {
