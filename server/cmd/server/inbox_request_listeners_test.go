@@ -573,3 +573,60 @@ func TestInboxRequest_ThreeQuestionsOnOneIssueCountOnce(t *testing.T) {
 		t.Fatalf("Needs you after the last answer = %d, want 0", n)
 	}
 }
+
+// A deleted comment, or an edit that drops a member's mention, takes back the
+// mention rows it wrote; an edit that keeps the mention, and the mentions of
+// other comments, stay (KYRO-369).
+func TestInboxRequest_DeletedOrEditedMentionLeavesTheInbox(t *testing.T) {
+	queries := db.New(testPool)
+	bus := newInboxRequestBus(t, queries)
+	email := "request-forget@multica.ai"
+	stephane := createNotificationMember(t, email)
+	t.Cleanup(func() { cleanupTestUser(t, email) })
+	issueID := createTestIssue(t, testWorkspaceID, testUserID)
+	t.Cleanup(func() { cleanupInboxForIssue(t, issueID); cleanupTestIssue(t, issueID) })
+	mentionRows := func() (n int) {
+		t.Helper()
+		if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM inbox_item
+			WHERE issue_id = $1 AND recipient_id = $2 AND type = 'mentioned'`, issueID, stephane).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	edited := func(id, content string, deleted bool) {
+		resp := handler.CommentResponse{ID: id, IssueID: issueID, AuthorType: "member", AuthorID: testUserID, Content: content, Type: "comment"}
+		if deleted {
+			now := "2026-12-03T00:00:00Z"
+			resp.DeletedAt = &now
+		}
+		bus.Publish(events.Event{Type: protocol.EventCommentUpdated, WorkspaceID: testWorkspaceID,
+			Payload: map[string]any{"comment": resp}})
+	}
+
+	kept := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" still asked?")
+	removed := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" deleted question?")
+	tombstoned := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" deleted with replies?")
+	dropped := insertRequestComment(t, bus, issueID, "member", testUserID, "", mentionOf(stephane)+" mention edited out?")
+	if open, _, _, _ := requestRows(t, issueID, stephane); open != 4 || mentionRows() != 4 {
+		t.Fatalf("setup: open=%d rows=%d, want 4 and 4", open, mentionRows())
+	}
+
+	edited(kept, mentionOf(stephane)+" still asked, reworded?", false)
+	if mentionRows() != 4 {
+		t.Fatalf("edit keeping the mention: rows=%d, want 4", mentionRows())
+	}
+	bus.Publish(events.Event{Type: protocol.EventCommentDeleted, WorkspaceID: testWorkspaceID,
+		Payload: map[string]any{"comment_id": removed, "issue_id": issueID}})
+	edited(tombstoned, "", true)
+	edited(dropped, "No question any more.", false)
+
+	open, _, _, _ := requestRows(t, issueID, stephane)
+	var keptRows int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM inbox_item
+		WHERE recipient_id = $1 AND details->>'comment_id' = $2`, stephane, kept).Scan(&keptRows); err != nil {
+		t.Fatal(err)
+	}
+	if open != 1 || mentionRows() != 1 || keptRows != 1 {
+		t.Fatalf("after delete, tombstone and edit: open=%d rows=%d kept=%d, want 1, 1, 1", open, mentionRows(), keptRows)
+	}
+}

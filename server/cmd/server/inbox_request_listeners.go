@@ -6,10 +6,13 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -46,6 +49,50 @@ func registerInboxRequestListeners(bus *events.Bus, queries *db.Queries, pool in
 		if err := inbox.CloseThread(context.Background(), queries, bus,
 			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.ID)); err != nil {
 			slog.Error("inbox: close resolved thread requests failed", "comment_id", c.ID, "error", err)
+		}
+	})
+
+	// A deleted comment, or an edit that drops a mention, takes back the
+	// mention rows it wrote. A tombstone (deleted with replies) comes as an
+	// update with deleted_at set; an edit that still says @all keeps them all.
+	bus.Subscribe(protocol.EventCommentUpdated, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		c, ok := payload["comment"].(handler.CommentResponse)
+		if !ok {
+			return
+		}
+		var keep []pgtype.UUID
+		if c.DeletedAt == nil {
+			for _, m := range parseMentions(c.Content) {
+				if m.Type == "all" {
+					return
+				}
+				if id, err := util.ParseUUID(m.ID); err == nil && m.Type == "member" {
+					keep = append(keep, id)
+				}
+			}
+		}
+		if err := inbox.ForgetComment(context.Background(), queries, bus,
+			parseUUID(e.WorkspaceID), parseUUID(c.IssueID), parseUUID(c.ID), keep); err != nil {
+			slog.Error("inbox: forget edited comment mentions failed", "comment_id", c.ID, "error", err)
+		}
+	})
+
+	bus.Subscribe(protocol.EventCommentDeleted, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		commentID, _ := payload["comment_id"].(string)
+		issueID, _ := payload["issue_id"].(string)
+		cid, err := util.ParseUUID(commentID)
+		if err != nil {
+			return
+		}
+		iid, err := util.ParseUUID(issueID)
+		if err != nil {
+			return
+		}
+		if err := inbox.ForgetComment(context.Background(), queries, bus,
+			parseUUID(e.WorkspaceID), iid, cid, nil); err != nil {
+			slog.Error("inbox: forget deleted comment mentions failed", "comment_id", commentID, "error", err)
 		}
 	})
 

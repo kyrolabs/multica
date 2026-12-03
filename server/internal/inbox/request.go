@@ -69,6 +69,34 @@ func CloseThread(ctx context.Context, queries *db.Queries, pub Publisher, worksp
 	return nil
 }
 
+// ForgetComment deletes the mention rows commentID wrote for members it no
+// longer mentions: all of them once it is deleted, or those an edit dropped.
+// keep lists the members it still mentions.
+func ForgetComment(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, commentID pgtype.UUID, keep []pgtype.UUID) error {
+	if keep == nil {
+		keep = []pgtype.UUID{}
+	}
+	rows, err := queries.DeleteInboxMentionsForComment(ctx, db.DeleteInboxMentionsForCommentParams{
+		WorkspaceID: workspaceID, IssueID: issueID, CommentID: util.UUIDToString(commentID), KeepRecipientIds: keep,
+	})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		publish(pub, events.Event{
+			Type:        protocol.EventInboxDeleted,
+			WorkspaceID: util.UUIDToString(workspaceID),
+			ActorType:   "system",
+			Payload: map[string]any{
+				"item_id":      util.UUIDToString(r.ID),
+				"recipient_id": util.UUIDToString(r.RecipientID),
+				"count":        1,
+			},
+		})
+	}
+	return nil
+}
+
 // CloseAssignments closes the issue's open assignment requests whose
 // recipient no longer holds the issue, or whose issue reached one of
 // terminalStatusKeys.

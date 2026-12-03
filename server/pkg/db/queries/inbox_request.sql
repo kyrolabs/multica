@@ -164,3 +164,21 @@ WHERE i.workspace_id = sqlc.arg('workspace_id') AND i.recipient_type = 'member' 
        OR (i.created_at, i.id) < (sqlc.narg('before_created_at')::timestamptz, sqlc.narg('before_id')::uuid))
 ORDER BY i.created_at DESC, i.id DESC
 LIMIT sqlc.arg('page_size');
+
+-- name: DeleteInboxMentionsForComment :many
+-- A deleted comment, or an edit that dropped a member's mention, takes back
+-- the mention rows it wrote (KYRO-369): the question no longer exists, so it
+-- leaves Needs you and the inbox. keep_recipient_ids are the members the
+-- comment still mentions. The row of a structured decision follows its
+-- decision instead (withdrawDeletedDecisions).
+DELETE FROM inbox_item i
+WHERE i.workspace_id = sqlc.arg('workspace_id')
+  AND i.issue_id = sqlc.arg('issue_id')
+  AND i.type = 'mentioned'
+  AND i.details->>'comment_id' = sqlc.arg('comment_id')::text
+  AND NOT (i.recipient_id = ANY(sqlc.arg('keep_recipient_ids')::uuid[]))
+  AND NOT EXISTS (SELECT 1 FROM issue_decision d
+                  WHERE d.workspace_id = i.workspace_id
+                    AND d.recipient_id = i.recipient_id
+                    AND d.comment_id::text = i.details->>'comment_id')
+RETURNING i.id, i.recipient_id;

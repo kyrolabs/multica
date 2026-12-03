@@ -488,6 +488,62 @@ func (q *Queries) CountOpenInboxRequests(ctx context.Context, arg CountOpenInbox
 	return count, err
 }
 
+const deleteInboxMentionsForComment = `-- name: DeleteInboxMentionsForComment :many
+DELETE FROM inbox_item i
+WHERE i.workspace_id = $1
+  AND i.issue_id = $2
+  AND i.type = 'mentioned'
+  AND i.details->>'comment_id' = $3::text
+  AND NOT (i.recipient_id = ANY($4::uuid[]))
+  AND NOT EXISTS (SELECT 1 FROM issue_decision d
+                  WHERE d.workspace_id = i.workspace_id
+                    AND d.recipient_id = i.recipient_id
+                    AND d.comment_id::text = i.details->>'comment_id')
+RETURNING i.id, i.recipient_id
+`
+
+type DeleteInboxMentionsForCommentParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	IssueID          pgtype.UUID   `json:"issue_id"`
+	CommentID        string        `json:"comment_id"`
+	KeepRecipientIds []pgtype.UUID `json:"keep_recipient_ids"`
+}
+
+type DeleteInboxMentionsForCommentRow struct {
+	ID          pgtype.UUID `json:"id"`
+	RecipientID pgtype.UUID `json:"recipient_id"`
+}
+
+// A deleted comment, or an edit that dropped a member's mention, takes back
+// the mention rows it wrote (KYRO-369): the question no longer exists, so it
+// leaves Needs you and the inbox. keep_recipient_ids are the members the
+// comment still mentions. The row of a structured decision follows its
+// decision instead (withdrawDeletedDecisions).
+func (q *Queries) DeleteInboxMentionsForComment(ctx context.Context, arg DeleteInboxMentionsForCommentParams) ([]DeleteInboxMentionsForCommentRow, error) {
+	rows, err := q.db.Query(ctx, deleteInboxMentionsForComment,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.CommentID,
+		arg.KeepRecipientIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DeleteInboxMentionsForCommentRow{}
+	for rows.Next() {
+		var i DeleteInboxMentionsForCommentRow
+		if err := rows.Scan(&i.ID, &i.RecipientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOpenInboxRequestsPage = `-- name: ListOpenInboxRequestsPage :many
 SELECT i.id, i.workspace_id, i.recipient_type, i.recipient_id, i.type, i.severity, i.issue_id, i.title, i.body, i.read, i.archived, i.created_at, i.actor_type, i.actor_id, i.details, i.section, i.snoozed_until, i.snoozed_at, i.returned_at, i.request_state, i.request_answer, i.request_closed_at,
        iss.number AS issue_number,
