@@ -212,7 +212,8 @@ export function CalendarView({ serverQuery }: { serverQuery: IssueTableQuerySpec
   const storedLayout = useViewStore((s) => s.calendarLayout);
   const layout: CalendarLayout = LAYOUTS.includes(storedLayout) ? storedLayout : "month";
   const act = useViewStoreApi().getState();
-  const today = useMemo(() => dateOnlyToUTCDate(todayDateOnly())!, []);
+  // Read on every render, so a view left open past midnight moves to the new day.
+  const today = dateOnlyToUTCDate(todayDateOnly())!;
   const [anchor, setAnchor] = useState(today);
 
   const { data: issues, isError, refetch } = useQuery(issueCalendarOptions(wsId, serverQuery));
