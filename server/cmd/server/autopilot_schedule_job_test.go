@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -816,5 +817,76 @@ func TestAutopilotScheduleJobColdStartSkipsStaleMissedOccurrence(t *testing.T) {
 	}
 	if len(plans) != 0 {
 		t.Fatalf("stale cold-start occurrence must be skipped; got plans %v", plans)
+	}
+}
+
+// TestAutopilotScheduleJobMissedSlotRecordsSkippedRun covers a slot the
+// scheduler did not reach on time (server down): the handler records a
+// skipped run with the reason instead of dispatching, moves next_run_at past
+// the missed slot, leaves last_fired_at alone, and is idempotent on retry.
+func TestAutopilotScheduleJobMissedSlotRecordsSkippedRun(t *testing.T) {
+	ctx := context.Background()
+	queries := db.New(testPool)
+	trigger, _, autopilotSvc := setupAutopilotScheduleJob(t, "0 * * * *")
+
+	lastFired := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Second)
+	if _, err := testPool.Exec(ctx,
+		`UPDATE autopilot_trigger SET last_fired_at = $2, next_run_at = $3 WHERE id = $1`,
+		trigger.ID, lastFired, lastFired.Add(time.Hour),
+	); err != nil {
+		t.Fatalf("seed trigger: %v", err)
+	}
+
+	job := scheduler.AutopilotScheduleDispatchJob(testPool, queries, autopilotSvc)
+	planTime := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Hour)
+	in := scheduler.HandlerInput{
+		Job:       &job,
+		Scope:     scheduler.Scope{Kind: scheduler.ScopeKindAutopilotTrigger, ID: util.UUIDToString(trigger.ID)},
+		PlanTime:  planTime,
+		Attempt:   1,
+		RunnerID:  "missed-slot-test",
+		Heartbeat: func(ctx context.Context) error { return nil },
+	}
+	result, err := job.Handler(ctx, in)
+	if err != nil {
+		t.Fatalf("handler: %v", err)
+	}
+	if got, _ := result.Result["skipped_reason"].(string); got != "missed_schedule" {
+		t.Fatalf("skipped_reason = %q, want missed_schedule", got)
+	}
+
+	var status, reason string
+	var plannedAt time.Time
+	if err := testPool.QueryRow(ctx,
+		`SELECT status, COALESCE(failure_reason, ''), planned_at FROM autopilot_run WHERE trigger_id = $1`,
+		trigger.ID,
+	).Scan(&status, &reason, &plannedAt); err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	if status != "skipped" || !plannedAt.Equal(planTime) || !strings.Contains(reason, "Missed schedule") {
+		t.Fatalf("run = (%s, %s, %q), want skipped at %s with a missed-schedule reason", status, plannedAt, reason, planTime)
+	}
+
+	updated, err := queries.GetAutopilotTrigger(ctx, trigger.ID)
+	if err != nil {
+		t.Fatalf("reload trigger: %v", err)
+	}
+	if !updated.NextRunAt.Valid || !updated.NextRunAt.Time.After(time.Now()) {
+		t.Fatalf("next_run_at = %v, want a future slot", updated.NextRunAt)
+	}
+	if !updated.LastFiredAt.Time.Equal(lastFired) {
+		t.Fatalf("last_fired_at = %v, want unchanged %v", updated.LastFiredAt.Time, lastFired)
+	}
+
+	// A stale-steal retry of the same plan must not add a second run.
+	if _, err := job.Handler(ctx, in); err != nil {
+		t.Fatalf("handler retry: %v", err)
+	}
+	var runs int
+	if err := testPool.QueryRow(ctx, `SELECT COUNT(*) FROM autopilot_run WHERE trigger_id = $1`, trigger.ID).Scan(&runs); err != nil {
+		t.Fatalf("count runs: %v", err)
+	}
+	if runs != 1 {
+		t.Fatalf("runs = %d, want 1", runs)
 	}
 }

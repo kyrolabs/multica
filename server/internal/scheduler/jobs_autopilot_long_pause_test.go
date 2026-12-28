@@ -26,6 +26,19 @@ func planAutopilotTrigger(t *testing.T, cron string, lastPlan, now time.Time) []
 	return plans
 }
 
+// assertDueAfterMissed checks that the last plan is the due slot `want`,
+// dispatched, and that any earlier plan is a missed slot the handler records
+// instead of dispatching.
+func assertDueAfterMissed(t *testing.T, plans []time.Time, want, now time.Time) {
+	t.Helper()
+	if len(plans) == 0 || len(plans) > 2 || !plans[len(plans)-1].Equal(want) || isAutopilotScheduleMissed(want, 1, now) {
+		t.Fatalf("plans = %v, want [missed?, %s]", plans, want.Format(time.RFC3339))
+	}
+	if len(plans) == 2 && !isAutopilotScheduleMissed(plans[0], 1, now) {
+		t.Fatalf("plans = %v: first plan must be a missed slot", plans)
+	}
+}
+
 // Dense cron schedules must resume even when the pause exceeds the
 // occurrence enumerator's 1024-entry cap (#8939).
 func TestAutopilotPlansForScopeDenseCronAfterLongPause(t *testing.T) {
@@ -65,9 +78,7 @@ func TestAutopilotPlansForScopeDenseCronAfterLongPause(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			plans := planAutopilotTrigger(t, tc.cron, tc.lastPlan, now)
-			if len(plans) != 1 || !plans[0].Equal(tc.want) {
-				t.Fatalf("plans = %v, want [%s]", plans, tc.want.Format(time.RFC3339))
-			}
+			assertDueAfterMissed(t, plans, tc.want, now)
 		})
 	}
 }
@@ -81,9 +92,8 @@ func TestAutopilotStuckTriggerSelfHealsWithoutManualRecovery(t *testing.T) {
 
 	plans := planAutopilotTrigger(t, "* * * * *", silentSince, firstTick)
 	wantFirst := time.Date(2026, 9, 4, 16, 5, 0, 0, time.UTC)
-	if len(plans) != 1 || !plans[0].Equal(wantFirst) {
-		t.Fatalf("first tick after the fix: plans = %v, want [%s]", plans, wantFirst.Format(time.RFC3339))
-	}
+	assertDueAfterMissed(t, plans, wantFirst, firstTick)
+	plans = plans[len(plans)-1:]
 
 	// The dispatch stores plan_time, so the next tick resumes from the
 	// healed anchor and keeps firing on the normal minute cadence.
@@ -125,16 +135,20 @@ func TestAutopilotPlansForScopeDoesNotRewindAnchor(t *testing.T) {
 }
 
 // TestAutopilotPlansForScopeKeepsLatenessGuard pins the stale catch-up rule
-// the fix must not loosen: the latest due occurrence fires only while it is
-// at most maxAutopilotScheduleLateness old.
+// the fix must not loosen: the latest due occurrence is dispatched only while
+// it is at most maxAutopilotScheduleLateness old (plus the handler grace).
+// Past that, the planner still offers it once, and the handler records it as
+// missed instead of dispatching it.
 func TestAutopilotPlansForScopeKeepsLatenessGuard(t *testing.T) {
 	lastPlan := time.Date(2026, 9, 4, 15, 0, 0, 0, time.UTC)
 	due := time.Date(2026, 9, 4, 16, 0, 0, 0, time.UTC)
 
-	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, due.Add(maxAutopilotScheduleLateness)); len(plans) != 1 || !plans[0].Equal(due) {
-		t.Fatalf("exactly at the lateness bound: plans = %v, want [%s]", plans, due.Format(time.RFC3339))
+	atBound := due.Add(maxAutopilotScheduleLateness)
+	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, atBound); len(plans) != 1 || !plans[0].Equal(due) || isAutopilotScheduleMissed(due, 1, atBound) {
+		t.Fatalf("exactly at the lateness bound: plans = %v, want [%s] dispatched", plans, due.Format(time.RFC3339))
 	}
-	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, due.Add(maxAutopilotScheduleLateness+time.Second)); len(plans) != 0 {
-		t.Fatalf("past the lateness bound: plans = %v, want none", plans)
+	pastGrace := due.Add(maxAutopilotScheduleLateness + missedScheduleGrace + time.Second)
+	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, pastGrace); len(plans) != 1 || !plans[0].Equal(due) || !isAutopilotScheduleMissed(due, 1, pastGrace) {
+		t.Fatalf("past the lateness bound: plans = %v, want [%s] recorded as missed", plans, due.Format(time.RFC3339))
 	}
 }

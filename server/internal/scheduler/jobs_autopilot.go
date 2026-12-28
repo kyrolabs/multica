@@ -37,6 +37,19 @@ const DefaultAutopilotScheduleTimezone = "UTC"
 // time.
 const maxAutopilotScheduleLateness = 5 * time.Minute
 
+// missedScheduleLookback bounds how far back the planner looks for the
+// latest missed occurrence, so a dense cron after a long outage costs at
+// most a few thousand cron steps per tick (KYRO-540).
+const missedScheduleLookback = 7 * 24 * time.Hour
+
+// missedScheduleGrace separates on-time plans from missed ones. The planner
+// marks a slot missed only when it is older than lateness + grace, and the
+// handler records (not dispatches) a slot older than the same bound. A plan
+// the planner judged on time can reach the handler a moment later, and the
+// app clock may differ slightly from DB time; the grace keeps both cases on
+// the dispatch path.
+const missedScheduleGrace = time.Minute
+
 // AutopilotScheduleDispatcher is the narrow contract this job needs
 // from service.AutopilotService. Defined here so unit tests in this
 // package (and the cmd/server integration tests) can stub it without
@@ -49,6 +62,13 @@ type AutopilotScheduleDispatcher interface {
 		source string,
 		payload []byte,
 		plannedAt time.Time,
+	) (*db.AutopilotRun, error)
+	RecordMissedScheduleRun(
+		ctx context.Context,
+		autopilot db.Autopilot,
+		triggerID pgtype.UUID,
+		plannedAt time.Time,
+		reason string,
 	) (*db.AutopilotRun, error)
 }
 
@@ -281,18 +301,23 @@ func autopilotPlansForScope(cache *autopilotScheduleCache) func(
 		//
 		// Each case feeds into a final floor at the lateness window.
 		var after time.Time
+		hasHistory := false
 		switch {
 		case latest.Found:
 			after = latest.PlanTime
+			hasHistory = true
 		case !cfg.LastFiredAt.IsZero():
 			after = cfg.LastFiredAt
+			hasHistory = true
 		default:
 			after = cfg.CreatedAt
 		}
+		anchor := after
 		// Enumerate only dispatchable history so the 1024-entry cap cannot
 		// hide recent occurrences after a long pause. Subtract 1ns because
 		// enumeration excludes `after`, but the lateness bound is inclusive.
-		if floor := now.Add(-maxAutopilotScheduleLateness); after.Before(floor) {
+		floor := now.Add(-maxAutopilotScheduleLateness)
+		if after.Before(floor) {
 			after = floor.Add(-time.Nanosecond)
 		}
 
@@ -300,16 +325,66 @@ func autopilotPlansForScope(cache *autopilotScheduleCache) func(
 		if err != nil {
 			return nil, fmt.Errorf("autopilot plans: cron eval for trigger %s: %w", scope.ID, err)
 		}
-		if len(occs) == 0 {
-			return nil, nil
+
+		var plans []time.Time
+		// A trigger that has fired before and has an occurrence between its
+		// anchor and the missed cutoff missed that slot (server down or
+		// scheduler stopped). Plan the latest missed slot so the handler
+		// records a skipped run with the reason instead of dropping it
+		// silently (KYRO-540). It is not dispatched: the stale catch-up rule
+		// (WS-1465) still holds. The cutoff matches isAutopilotScheduleMissed;
+		// a slot inside the grace band is picked up by a later tick. A
+		// never-fired trigger is left out, so a trigger that becomes
+		// schedulable after its slot stays quiet.
+		if hasHistory {
+			missedCutoff := now.Add(-maxAutopilotScheduleLateness - missedScheduleGrace)
+			missed, err := latestMissedOccurrence(cfg.CronExpression, cfg.Timezone, anchor, missedCutoff)
+			if err != nil {
+				return nil, fmt.Errorf("autopilot plans: cron eval for trigger %s: %w", scope.ID, err)
+			}
+			if !missed.IsZero() {
+				plans = append(plans, missed)
+			}
 		}
 		// CatchUpLatestOnly: collapse missed fires to the most recent.
-		latestDue := occs[len(occs)-1]
-		if isAutopilotSchedulePlanStale(now, latestDue) {
-			return nil, nil
+		if len(occs) > 0 {
+			if latestDue := occs[len(occs)-1]; !isAutopilotSchedulePlanStale(now, latestDue) {
+				plans = append(plans, latestDue)
+			}
 		}
-		return []time.Time{latestDue}, nil
+		return plans, nil
 	}
+}
+
+// latestMissedOccurrence returns the latest cron occurrence in
+// (anchor, cutoff), or the zero time when there is none. The search starts
+// no earlier than missedScheduleLookback before cutoff.
+func latestMissedOccurrence(cronExpr, timezone string, anchor, cutoff time.Time) (time.Time, error) {
+	cursor := anchor
+	if start := cutoff.Add(-missedScheduleLookback); cursor.Before(start) {
+		cursor = start
+	}
+	end := cutoff.Add(-time.Nanosecond)
+	var last time.Time
+	for cursor.Before(end) {
+		occs, err := service.NextOccurrencesUTC(cronExpr, timezone, cursor, end)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if len(occs) == 0 {
+			break
+		}
+		last = occs[len(occs)-1]
+		cursor = last
+	}
+	return last, nil
+}
+
+// isAutopilotScheduleMissed reports whether the handler should record the
+// plan as missed instead of dispatching it. Retries (attempt > 1) keep the
+// dispatch path so a failed on-time dispatch is still retried.
+func isAutopilotScheduleMissed(planTime time.Time, attempt int, now time.Time) bool {
+	return attempt <= 1 && now.Sub(planTime) > maxAutopilotScheduleLateness+missedScheduleGrace
 }
 
 func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {
@@ -366,6 +441,15 @@ func autopilotHandler(
 			}}, nil
 		}
 
+		tz := DefaultAutopilotScheduleTimezone
+		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
+			tz = trigger.Timezone.String
+		}
+
+		if isAutopilotScheduleMissed(in.PlanTime, in.Attempt, time.Now()) {
+			return recordMissedSchedule(ctx, queries, dispatcher, autopilot, trigger, tz, in.PlanTime)
+		}
+
 		run, err := dispatcher.DispatchAutopilotForPlan(
 			ctx, autopilot, trigger.ID, "schedule", nil, in.PlanTime,
 		)
@@ -384,10 +468,6 @@ func autopilotHandler(
 		// next dispatch refreshes the value regardless; on a cron/timezone
 		// parse failure we fall back to the last_fired_at-only bump so the
 		// fire is still recorded.
-		tz := DefaultAutopilotScheduleTimezone
-		if trigger.Timezone.Valid && trigger.Timezone.String != "" {
-			tz = trigger.Timezone.String
-		}
 		if next, ok := advancedNextRun(trigger.CronExpression.String, tz, in.PlanTime, time.Now()); ok {
 			// The zero time means the cron has no further occurrence the
 			// library can find; store NULL rather than year 0001.
@@ -407,6 +487,48 @@ func autopilotHandler(
 			},
 		}, nil
 	}
+}
+
+// recordMissedSchedule writes a skipped autopilot_run with the reason for a
+// slot the scheduler did not dispatch on time, and moves the display-only
+// next_run_at to the next slot. last_fired_at is left alone: nothing fired.
+func recordMissedSchedule(
+	ctx context.Context,
+	queries *db.Queries,
+	dispatcher AutopilotScheduleDispatcher,
+	autopilot db.Autopilot,
+	trigger db.AutopilotTrigger,
+	timezone string,
+	planTime time.Time,
+) (HandlerResult, error) {
+	lastFire := "never"
+	if trigger.LastFiredAt.Valid {
+		lastFire = trigger.LastFiredAt.Time.UTC().Format(time.RFC3339)
+	}
+	reason := fmt.Sprintf(
+		"Missed schedule: the scheduler did not run within %s of the planned time %s "+
+			"(the server was down, or the autopilot or trigger was paused). Last fire: %s. "+
+			"This run was not started; the next run follows the schedule.",
+		maxAutopilotScheduleLateness, planTime.UTC().Format(time.RFC3339), lastFire,
+	)
+	run, err := dispatcher.RecordMissedScheduleRun(ctx, autopilot, trigger.ID, planTime, reason)
+	if err != nil {
+		return HandlerResult{}, fmt.Errorf("record missed schedule: %w", err)
+	}
+	if next, ok := advancedNextRun(trigger.CronExpression.String, timezone, planTime, time.Now()); ok {
+		_, _ = queries.UpdateAutopilotTrigger(ctx, db.UpdateAutopilotTriggerParams{
+			ID:        trigger.ID,
+			NextRunAt: pgtype.Timestamptz{Time: next, Valid: !next.IsZero()},
+		})
+	}
+	return HandlerResult{
+		RowsAffected: 1,
+		Result: map[string]any{
+			"run_id":         util.UUIDToString(run.ID),
+			"run_status":     run.Status,
+			"skipped_reason": "missed_schedule",
+		},
+	}, nil
 }
 
 // advancedNextRun computes the display-only next_run_at value to write

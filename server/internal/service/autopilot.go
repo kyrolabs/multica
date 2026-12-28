@@ -1807,6 +1807,36 @@ func autopilotSquadAttribution(ap db.Autopilot) pgtype.UUID {
 	return pgtype.UUID{}
 }
 
+// RecordMissedScheduleRun records a `skipped` run for a scheduled occurrence
+// the scheduler did not dispatch on time, so the miss shows in the run list
+// with its reason (KYRO-540). Idempotent on (trigger_id, planned_at): when a
+// run already exists for the occurrence it is returned unchanged.
+func (s *AutopilotService) RecordMissedScheduleRun(
+	ctx context.Context,
+	autopilot db.Autopilot,
+	triggerID pgtype.UUID,
+	plannedAt time.Time,
+	reason string,
+) (*db.AutopilotRun, error) {
+	plannedTS := pgtype.Timestamptz{Time: plannedAt.UTC(), Valid: true}
+	existing, err := s.Queries.GetAutopilotRunByTriggerAndPlanned(ctx, db.GetAutopilotRunByTriggerAndPlannedParams{
+		TriggerID: triggerID,
+		PlannedAt: plannedTS,
+	})
+	if err == nil {
+		return &existing, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("record missed schedule: lookup existing run: %w", err)
+	}
+	slog.Warn("autopilot schedule missed",
+		"autopilot_id", util.UUIDToString(autopilot.ID),
+		"trigger_id", util.UUIDToString(triggerID),
+		"planned_at", plannedAt.UTC().Format(time.RFC3339),
+	)
+	return s.recordSkippedRun(ctx, autopilot, triggerID, "schedule", nil, plannedTS, pgtype.UUID{}, reason)
+}
+
 // recordSkippedRun persists a `skipped` autopilot_run with the given reason
 // and emits the same WS / analytics signals that a normal terminal transition
 // would. Returns the run + nil error so callers (scheduler tick, manual
