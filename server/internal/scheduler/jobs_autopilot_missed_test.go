@@ -34,11 +34,8 @@ func TestAutopilotPlansForScopeRecordsMissedWeeklySlot(t *testing.T) {
 	if len(plans) != 1 || !plans[0].Equal(missed) {
 		t.Fatalf("restart tick: plans = %v, want [%s]", plans, missed.Format(time.RFC3339))
 	}
-	if !isAutopilotScheduleMissed(plans[0], 1, restart) {
+	if !isAutopilotScheduleMissed(plans[0], restart) {
 		t.Fatalf("a slot 12h old must be recorded as missed, not dispatched")
-	}
-	if isAutopilotScheduleMissed(plans[0], 2, restart) {
-		t.Fatalf("a retry keeps the dispatch path")
 	}
 
 	// Once the missed slot is stored, later ticks stay quiet until the next slot.
@@ -48,7 +45,7 @@ func TestAutopilotPlansForScopeRecordsMissedWeeklySlot(t *testing.T) {
 	next := time.Date(2027, 1, 4, 8, 0, 0, 0, time.UTC)
 	nextTick := next.Add(20 * time.Second)
 	plans = planTrigger(t, cron, tz, LatestPlanInfo{Found: true, PlanTime: missed, Status: "SUCCESS"}, nextTick)
-	if len(plans) != 1 || !plans[0].Equal(next) || isAutopilotScheduleMissed(plans[0], 1, nextTick) {
+	if len(plans) != 1 || !plans[0].Equal(next) || isAutopilotScheduleMissed(plans[0], nextTick) {
 		t.Fatalf("next weekly slot: plans = %v, want [%s] dispatched", plans, next.Format(time.RFC3339))
 	}
 }
@@ -65,7 +62,7 @@ func TestAutopilotPlansForScopeMissedAndDueSlots(t *testing.T) {
 	if len(plans) != 2 || !plans[0].Equal(wantMissed) || !plans[1].Equal(wantDue) {
 		t.Fatalf("plans = %v, want [%s %s]", plans, wantMissed.Format(time.RFC3339), wantDue.Format(time.RFC3339))
 	}
-	if !isAutopilotScheduleMissed(plans[0], 1, now) || isAutopilotScheduleMissed(plans[1], 1, now) {
+	if !isAutopilotScheduleMissed(plans[0], now) || isAutopilotScheduleMissed(plans[1], now) {
 		t.Fatalf("first plan must be missed, second dispatched")
 	}
 }

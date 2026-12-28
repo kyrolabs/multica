@@ -43,11 +43,10 @@ const maxAutopilotScheduleLateness = 5 * time.Minute
 const missedScheduleLookback = 7 * 24 * time.Hour
 
 // missedScheduleGrace separates on-time plans from missed ones. The planner
-// marks a slot missed only when it is older than lateness + grace, and the
-// handler records (not dispatches) a slot older than the same bound. A plan
-// the planner judged on time can reach the handler a moment later, and the
-// app clock may differ slightly from DB time; the grace keeps both cases on
-// the dispatch path.
+// marks a slot missed only when it is older than lateness + grace at DB now,
+// and the handler records (not dispatches) a plan whose first claim came
+// later than the same bound. The claim follows planning within the same
+// tick; the grace absorbs that gap.
 const missedScheduleGrace = time.Minute
 
 // AutopilotScheduleDispatcher is the narrow contract this job needs
@@ -136,7 +135,7 @@ func AutopilotScheduleDispatchJob(
 
 		Scopes:        autopilotScopes(pool, queries, cache),
 		PlansForScope: autopilotPlansForScope(cache),
-		Handler:       autopilotHandler(queries, dispatcher),
+		Handler:       autopilotHandler(pool, queries, dispatcher),
 	}
 }
 
@@ -381,10 +380,28 @@ func latestMissedOccurrence(cronExpr, timezone string, anchor, cutoff time.Time)
 }
 
 // isAutopilotScheduleMissed reports whether the handler should record the
-// plan as missed instead of dispatching it. Retries (attempt > 1) keep the
-// dispatch path so a failed on-time dispatch is still retried.
-func isAutopilotScheduleMissed(planTime time.Time, attempt int, now time.Time) bool {
-	return attempt <= 1 && now.Sub(planTime) > maxAutopilotScheduleLateness+missedScheduleGrace
+// plan as missed instead of dispatching it. firstClaimedAt is the DB time of
+// the plan's first claim (sys_cron_executions.created_at), which retries and
+// slow handlers do not change: a missed plan stays missed on retry, and an
+// on-time plan stays on the dispatch path.
+func isAutopilotScheduleMissed(planTime, firstClaimedAt time.Time) bool {
+	return firstClaimedAt.Sub(planTime) > maxAutopilotScheduleLateness+missedScheduleGrace
+}
+
+// planFirstClaimedAt reads when this (job, scope, plan_time) was first
+// claimed. The row exists before the handler runs: the manager claims it
+// first.
+func planFirstClaimedAt(ctx context.Context, pool *pgxpool.Pool, in HandlerInput) (time.Time, error) {
+	var createdAt time.Time
+	err := pool.QueryRow(ctx, `
+		SELECT created_at
+		  FROM sys_cron_executions
+		 WHERE job_name = $1 AND scope_kind = $2 AND scope_id = $3 AND plan_time = $4
+	`, JobNameAutopilotScheduleDispatch, in.Scope.Kind, in.Scope.ID, in.PlanTime).Scan(&createdAt)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read plan claim time: %w", err)
+	}
+	return createdAt, nil
 }
 
 func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {
@@ -397,6 +414,7 @@ func isAutopilotSchedulePlanStale(now, planTime time.Time) bool {
 // trigger disabled, autopilot paused) takes effect immediately
 // without waiting for the next scope-list.
 func autopilotHandler(
+	pool *pgxpool.Pool,
 	queries *db.Queries,
 	dispatcher AutopilotScheduleDispatcher,
 ) Handler {
@@ -446,7 +464,11 @@ func autopilotHandler(
 			tz = trigger.Timezone.String
 		}
 
-		if isAutopilotScheduleMissed(in.PlanTime, in.Attempt, time.Now()) {
+		firstClaimedAt, err := planFirstClaimedAt(ctx, pool, in)
+		if err != nil {
+			return HandlerResult{}, err
+		}
+		if isAutopilotScheduleMissed(in.PlanTime, firstClaimedAt) {
 			return recordMissedSchedule(ctx, queries, dispatcher, autopilot, trigger, tz, in.PlanTime)
 		}
 

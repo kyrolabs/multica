@@ -31,10 +31,10 @@ func planAutopilotTrigger(t *testing.T, cron string, lastPlan, now time.Time) []
 // instead of dispatching.
 func assertDueAfterMissed(t *testing.T, plans []time.Time, want, now time.Time) {
 	t.Helper()
-	if len(plans) == 0 || len(plans) > 2 || !plans[len(plans)-1].Equal(want) || isAutopilotScheduleMissed(want, 1, now) {
+	if len(plans) == 0 || len(plans) > 2 || !plans[len(plans)-1].Equal(want) || isAutopilotScheduleMissed(want, now) {
 		t.Fatalf("plans = %v, want [missed?, %s]", plans, want.Format(time.RFC3339))
 	}
-	if len(plans) == 2 && !isAutopilotScheduleMissed(plans[0], 1, now) {
+	if len(plans) == 2 && !isAutopilotScheduleMissed(plans[0], now) {
 		t.Fatalf("plans = %v: first plan must be a missed slot", plans)
 	}
 }
@@ -144,11 +144,11 @@ func TestAutopilotPlansForScopeKeepsLatenessGuard(t *testing.T) {
 	due := time.Date(2026, 9, 4, 16, 0, 0, 0, time.UTC)
 
 	atBound := due.Add(maxAutopilotScheduleLateness)
-	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, atBound); len(plans) != 1 || !plans[0].Equal(due) || isAutopilotScheduleMissed(due, 1, atBound) {
+	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, atBound); len(plans) != 1 || !plans[0].Equal(due) || isAutopilotScheduleMissed(due, atBound) {
 		t.Fatalf("exactly at the lateness bound: plans = %v, want [%s] dispatched", plans, due.Format(time.RFC3339))
 	}
 	pastGrace := due.Add(maxAutopilotScheduleLateness + missedScheduleGrace + time.Second)
-	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, pastGrace); len(plans) != 1 || !plans[0].Equal(due) || !isAutopilotScheduleMissed(due, 1, pastGrace) {
+	if plans := planAutopilotTrigger(t, "0 * * * *", lastPlan, pastGrace); len(plans) != 1 || !plans[0].Equal(due) || !isAutopilotScheduleMissed(due, pastGrace) {
 		t.Fatalf("past the lateness bound: plans = %v, want [%s] recorded as missed", plans, due.Format(time.RFC3339))
 	}
 }
